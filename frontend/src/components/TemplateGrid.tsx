@@ -1,37 +1,97 @@
-import { Button, Card, CardBody, CardFooter, CardHeader, Grid, Tag } from '@universityrt/ui-kit';
+import {
+  Button,
+  Card,
+  CardBody,
+  CardFooter,
+  CardHeader,
+  Cluster,
+  Grid,
+  IconButton,
+  Stack,
+  Tag,
+} from '@universityrt/ui-kit';
+import { Copy, Eye, Pencil, Trash2 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { TemplateSummary } from '../api/templates';
 import { t } from '../i18n';
+
+export type TemplateAction = 'preview' | 'change' | 'copy' | 'delete';
 
 interface TemplateGridProps {
   items: TemplateSummary[];
   onOpen: (template: TemplateSummary) => void;
+  /** Действия над шаблоном; без них (на главной) есть только «Открыть». */
+  actions?: {
+    run: (action: TemplateAction, template: TemplateSummary) => void;
+    canChange: (template: TemplateSummary) => boolean;
+    canCopy: boolean;
+  };
 }
 
-export function TemplateGrid({ items, onOpen }: TemplateGridProps) {
+const ICON_SIZE = 18;
+
+const ICONS: Record<TemplateAction, LucideIcon> = {
+  preview: Eye,
+  change: Pencil,
+  copy: Copy,
+  delete: Trash2,
+};
+
+export function TemplateGrid({ items, onOpen, actions }: TemplateGridProps) {
+  const actionsFor = (template: TemplateSummary): TemplateAction[] => {
+    if (!actions) return [];
+    const own = actions.canChange(template);
+    const offered: (TemplateAction | false)[] = [
+      'preview',
+      own && 'change',
+      actions.canCopy && 'copy',
+      own && 'delete',
+    ];
+    return offered.filter((action): action is TemplateAction => action !== false);
+  };
+
   return (
     <Grid minItem="sm" gap={4} aria-label={t.templates.title}>
       {items.map((template) => (
-        <Card key={template.id}>
-          <CardHeader
-            title={template.name}
-            subtitle={template.category || t.templates.uncategorized}
-            trail={<Tag>{t.templates.scope[template.scope]}</Tag>}
-          />
+        <Card key={template.id} className="template-card">
+          <CardHeader title={template.name} subtitle={template.category || t.templates.uncategorized} />
           <CardBody>
-            <div className="template-preview">
-              {template.preview && (
-                <img src={template.preview} alt={template.name} loading="lazy" />
-              )}
-            </div>
+            <Stack gap={2}>
+              <Cluster>
+                <Tag>{t.templates.scope[template.scope]}</Tag>
+              </Cluster>
+              <div className="template-preview">
+                {template.preview && (
+                  <img src={template.preview} alt={template.name} loading="lazy" />
+                )}
+              </div>
+            </Stack>
           </CardBody>
           <CardFooter>
-            <Button
-              size="s"
-              aria-label={`${t.templates.open}: ${template.name}`}
-              onClick={() => onOpen(template)}
-            >
-              {t.templates.open}
-            </Button>
+            <Stack gap={2}>
+              <Button
+                size="s"
+                aria-label={`${t.templates.open}: ${template.name}`}
+                onClick={() => onOpen(template)}
+              >
+                {t.templates.open}
+              </Button>
+              <Cluster gap={1}>
+                {actionsFor(template).map((action) => {
+                  const Icon = ICONS[action];
+                  return (
+                    <IconButton
+                      key={action}
+                      size="s"
+                      icon={<Icon size={ICON_SIZE} aria-hidden />}
+                      aria-label={`${t.templates[action]}: ${template.name}`}
+                      title={t.templates[action]}
+                      onClick={() => actions?.run(action, template)}
+                    />
+                  );
+                })}
+              </Cluster>
+            </Stack>
           </CardFooter>
         </Card>
       ))}

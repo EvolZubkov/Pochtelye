@@ -9,15 +9,22 @@ import {
   Stack,
 } from '@universityrt/ui-kit';
 import { useState } from 'react';
-import { fetchTemplates } from '../api/templates';
+import { deleteTemplate, fetchTemplates } from '../api/templates';
 import type { TemplateSummary } from '../api/templates';
-import { useAsync } from '../hooks/useAsync';
+import { useAsync, useReload } from '../hooks/useAsync';
 import { errorMessage, t } from '../i18n';
 import { NO_FILTER, categoriesOf, filterTemplates } from '../templateFilter';
 import type { OwnerFilter, TemplateFilter } from '../templateFilter';
+import { canChangeTemplate, canCopyTemplate } from '../templateRights';
+import type { TemplateUser } from '../templateRights';
+import { ConfirmModal } from './ConfirmModal';
+import { TemplateFormModal } from './TemplateFormModal';
 import { TemplateGrid } from './TemplateGrid';
+import type { TemplateAction } from './TemplateGrid';
+import { TemplatePreviewModal } from './TemplatePreviewModal';
 
 interface TemplatesProps {
+  user: TemplateUser;
   onOpen: (template: TemplateSummary) => void;
 }
 
@@ -27,8 +34,15 @@ const OWNERS: { value: OwnerFilter; label: string }[] = [
   { value: 'personal', label: t.templates.owners.personal },
 ];
 
-export function Templates({ onOpen }: TemplatesProps) {
-  const state = useAsync(fetchTemplates);
+interface Dialog {
+  action: TemplateAction;
+  template: TemplateSummary;
+}
+
+export function Templates({ user, onOpen }: TemplatesProps) {
+  const [version, reload] = useReload();
+  const state = useAsync(fetchTemplates, [version]);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
   const [filter, setFilter] = useState<TemplateFilter>(NO_FILTER);
 
   if (state.status === 'loading') return <Skeleton aria-label={t.common.loading} />;
@@ -40,6 +54,11 @@ export function Templates({ onOpen }: TemplatesProps) {
   }
   const found = filterTemplates(items, filter);
   const change = (part: Partial<TemplateFilter>) => setFilter({ ...filter, ...part });
+  const close = () => setDialog(null);
+  const done = () => {
+    close();
+    reload();
+  };
 
   return (
     <Stack gap={4}>
@@ -74,7 +93,40 @@ export function Templates({ onOpen }: TemplatesProps) {
       {found.length === 0 ? (
         <EmptyState title={t.templates.nothingFound} />
       ) : (
-        <TemplateGrid items={found} onOpen={onOpen} />
+        <TemplateGrid
+          items={found}
+          onOpen={onOpen}
+          actions={{
+            run: (action, template) => setDialog({ action, template }),
+            canChange: (template) => canChangeTemplate(user, template),
+            canCopy: canCopyTemplate(user),
+          }}
+        />
+      )}
+
+      {dialog?.action === 'preview' && (
+        <TemplatePreviewModal template={dialog.template} onClose={close} />
+      )}
+      {(dialog?.action === 'change' || dialog?.action === 'copy') && (
+        <TemplateFormModal
+          mode={dialog.action}
+          template={dialog.template}
+          categories={categoriesOf(items).filter(Boolean)}
+          canShare={user.role === 'admin'}
+          onClose={close}
+          onSaved={done}
+        />
+      )}
+      {dialog?.action === 'delete' && (
+        <ConfirmModal
+          title={t.templates.deleteTitle}
+          text={`${dialog.template.name}. ${t.templates.deleteText}`}
+          onClose={close}
+          onConfirm={async () => {
+            await deleteTemplate(dialog.template.id);
+            done();
+          }}
+        />
       )}
     </Stack>
   );

@@ -1,5 +1,6 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import * as templatesApi from '../api/templates';
@@ -29,10 +30,17 @@ const load = (items: TemplateSummary[] = ITEMS) =>
 
 const names = () => screen.queryAllByRole('heading', { level: 3 }).map((node) => node.textContent);
 
-const renderLoaded = async () => {
-  render(<Templates onOpen={vi.fn()} />);
+const ADMIN = { role: 'admin', sub: 'admin' } as const;
+const AUTHOR = { role: 'editor', sub: 'u' } as const;
+const VIEWER = { role: 'viewer', sub: 'u' } as const;
+
+const renderLoaded = async (user: ComponentProps<typeof Templates>['user'] = ADMIN) => {
+  render(<Templates user={user} onOpen={vi.fn()} />);
   await screen.findByText('Приглашение');
 };
+
+const button = (name: string) => screen.queryByRole('button', { name });
+const press = (name: string) => userEvent.click(screen.getByRole('button', { name }));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -101,7 +109,7 @@ describe('Templates', () => {
   it('opens the chosen template', async () => {
     load();
     const onOpen = vi.fn();
-    render(<Templates onOpen={onOpen} />);
+    render(<Templates user={ADMIN} onOpen={onOpen} />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Открыть: Акция' }));
 
@@ -119,7 +127,7 @@ describe('Templates', () => {
   it('shows the empty state when there are no templates', async () => {
     load([]);
 
-    render(<Templates onOpen={vi.fn()} />);
+    render(<Templates user={ADMIN} onOpen={vi.fn()} />);
 
     expect(await screen.findByText('Шаблонов пока нет')).toBeInTheDocument();
   });
@@ -129,8 +137,128 @@ describe('Templates', () => {
       new ApiError('network_error', 'x', 0),
     );
 
-    render(<Templates onOpen={vi.fn()} />);
+    render(<Templates user={ADMIN} onOpen={vi.fn()} />);
 
     expect(await screen.findByText('Нет связи с сервером.')).toBeInTheDocument();
+  });
+});
+
+describe('Templates: actions', () => {
+  it.each([
+    ['administrator', ADMIN, ['Приглашение', 'Акция'], ['Мой отчёт']],
+    ['author', AUTHOR, ['Мой отчёт'], ['Приглашение', 'Акция']],
+    ['viewer', VIEWER, [], ['Приглашение', 'Мой отчёт', 'Акция']],
+  ])('offers changes to the %s only where the server allows them', async (_, user, own, others) => {
+    load();
+
+    await renderLoaded(user);
+
+    for (const name of own) {
+      expect(button(`Изменить: ${name}`)).toBeInTheDocument();
+      expect(button(`Удалить: ${name}`)).toBeInTheDocument();
+    }
+    for (const name of others) {
+      expect(button(`Изменить: ${name}`)).not.toBeInTheDocument();
+      expect(button(`Удалить: ${name}`)).not.toBeInTheDocument();
+    }
+    expect(button('Предпросмотр: Акция')).toBeInTheDocument();
+    expect(button('Копировать: Акция') !== null).toBe(user.role !== 'viewer');
+  });
+
+  it('previews a template without opening it', async () => {
+    load();
+    await renderLoaded();
+
+    await press('Предпросмотр: Мой отчёт');
+
+    expect(screen.getByTitle('Предпросмотр: Мой отчёт')).toHaveAttribute(
+      'src',
+      'editor/index.html?preview=2&type=personal',
+    );
+  });
+
+  it('renames a template and moves it to another category', async () => {
+    const list = load();
+    const update = vi.spyOn(templatesApi, 'updateTemplate').mockResolvedValue(ITEMS[0]);
+    await renderLoaded();
+
+    await press('Изменить: Приглашение');
+    const dialog = screen.getByRole('dialog');
+    const name = within(dialog).getByLabelText(/^Название/);
+    await userEvent.clear(name);
+    await userEvent.type(name, ' Новое ');
+    const category = within(dialog).getByLabelText(/^Категория/);
+    await userEvent.clear(category);
+    await userEvent.type(category, 'ДМС');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+
+    expect(update).toHaveBeenCalledWith('1', { name: 'Новое', category: 'ДМС' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('copies a template as a personal one by default', async () => {
+    load();
+    const full = { ...ITEMS[2], blocks: [{ id: 1 }], preview: 'data:image/png;base64,AAAA' };
+    vi.spyOn(templatesApi, 'fetchTemplate').mockResolvedValue(full);
+    const create = vi.spyOn(templatesApi, 'createTemplate').mockResolvedValue(full);
+    await renderLoaded(AUTHOR);
+
+    await press('Копировать: Акция');
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).queryByRole('group', { name: 'Кому доступна копия' })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Копировать' }));
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith({
+        name: 'Акция (копия)',
+        category: 'Федеральные',
+        scope: 'personal',
+        blocks: full.blocks,
+        preview: full.preview,
+      }),
+    );
+  });
+
+  it('lets an administrator make a shared copy', async () => {
+    load();
+    const full = { ...ITEMS[0], blocks: [] };
+    vi.spyOn(templatesApi, 'fetchTemplate').mockResolvedValue(full);
+    const create = vi.spyOn(templatesApi, 'createTemplate').mockResolvedValue(full);
+    await renderLoaded();
+
+    await press('Копировать: Приглашение');
+    const dialog = screen.getByRole('dialog');
+    const scope = within(dialog).getByRole('group', { name: 'Кому доступна копия' });
+    await userEvent.click(within(scope).getByRole('button', { name: 'Всем' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Копировать' }));
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ scope: 'shared' })),
+    );
+  });
+
+  it('deletes a template only after confirmation', async () => {
+    load();
+    const remove = vi.spyOn(templatesApi, 'deleteTemplate').mockResolvedValue({ id: '3' });
+    await renderLoaded();
+
+    await press('Удалить: Акция');
+    expect(remove).not.toHaveBeenCalled();
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить' }));
+
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('3'));
+  });
+
+  it('keeps the dialog open and explains a refusal', async () => {
+    load();
+    vi.spyOn(templatesApi, 'updateTemplate').mockRejectedValue(new ApiError('forbidden', 'x', 403));
+    await renderLoaded();
+
+    await press('Изменить: Акция');
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+
+    expect(await within(dialog).findByText('Недостаточно прав.')).toBeInTheDocument();
   });
 });

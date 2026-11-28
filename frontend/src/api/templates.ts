@@ -1,4 +1,4 @@
-import { apiGetPage } from './client';
+import { apiGet, apiGetPage, apiSend } from './client';
 import type { Page } from './client';
 
 export type TemplateScope = 'shared' | 'personal';
@@ -14,7 +14,28 @@ export interface TemplateSummary {
   updatedAt: string;
 }
 
+/** Шаблон вместе с блоками письма. */
+export interface Template extends TemplateSummary {
+  blocks: unknown[];
+}
+
+export type NewTemplate = Pick<Template, 'name' | 'category' | 'scope' | 'blocks' | 'preview'>;
+
 const PAGE_LIMIT = 200;
+
+const urlOf = (id: string): string => `/api/templates/${encodeURIComponent(id)}`;
+
+export const fetchTemplate = (id: string): Promise<Template> => apiGet<Template>(urlOf(id));
+
+export const createTemplate = (input: NewTemplate): Promise<Template> =>
+  apiSend<Template>('POST', '/api/templates', input);
+
+export const updateTemplate = (
+  id: string,
+  changes: Partial<Pick<Template, 'name' | 'category'>>,
+): Promise<TemplateSummary> => apiSend<TemplateSummary>('PATCH', urlOf(id), changes);
+
+export const deleteTemplate = (id: string): Promise<{ id: string }> => apiSend('DELETE', urlOf(id));
 
 /** Все доступные шаблоны: поиск и фильтры работают по полному списку. */
 export async function fetchTemplates(): Promise<Page<TemplateSummary>> {

@@ -21,3 +21,14 @@ body {
   min-height: 480px;
   border: 0;
 }
+
+.template-preview-frame {
+  display: block;
+  width: 100%;
+  height: 70vh;
+  border: 0;
+}
+
+.template-card {
+  overflow-wrap: anywhere;
+}

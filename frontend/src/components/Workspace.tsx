@@ -29,7 +29,7 @@ type PageContext = Pick<WorkspaceProps, 'user' | 'onNavigate'> & {
 
 const PAGES: Record<PageRoute, (context: PageContext) => ReactNode> = {
   home: (context) => <Home {...context} />,
-  templates: ({ onOpen }) => <Templates onOpen={onOpen} />,
+  templates: ({ user, onOpen }) => <Templates user={user} onOpen={onOpen} />,
   sends: () => <MySends />,
   settings: () => <Settings />,
   'all-sends': () => <AllSends />,
