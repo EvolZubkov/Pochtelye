@@ -18,7 +18,14 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.migrate import upgrade_database
 from app.repository.files.store import encode_time, write_record
-from app.repository.models import AudienceRow, GroupRow, SendLogRow, TemplateRow, UserRow
+from app.repository.models import (
+    AudienceRow,
+    GroupRow,
+    SendJobRow,
+    SendLogRow,
+    TemplateRow,
+    UserRow,
+)
 from app.repository.sql import make_engine
 
 # Поля записи в файле совпадают с колонками таблицы.
@@ -28,6 +35,7 @@ TABLES = {
     "groups": GroupRow,
     "templates": TemplateRow,
     "sendlog": SendLogRow,
+    "sends": SendJobRow,
 }
 
 

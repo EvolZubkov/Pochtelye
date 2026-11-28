@@ -2,22 +2,29 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as adminApi from '../../api/admin';
-import { ApiError } from '../../api/client';
-import { createDemoSendsApi } from '../../sends/api';
+import { startOfDayIso } from '../../format';
+import { fakeSendsApi, sendItem, sendPage } from '../../test/sends';
 import { AllSends } from './AllSends';
 
-const NOW = new Date('2026-12-01T10:00:00Z');
-const ADMIN = 'admin@rt.ru';
+const other = sendItem({
+  id: 's2',
+  subject: 'Анонс',
+  sender: { id: '12345678-abcd', name: null },
+  isOwn: false,
+  canEdit: false,
+  canCancel: false,
+  status: 'canceled',
+  canceled: { by: { id: 'u1', name: 'Анна' }, at: '2030-01-01T10:00:00Z' },
+});
 
 async function show() {
-  render(<AllSends actor={ADMIN} api={createDemoSendsApi(() => NOW)} />);
-  await screen.findByText('Приглашение на вебинар');
+  const api = fakeSendsApi(sendPage([sendItem(), other]));
+  render(<AllSends api={api} />);
+  await screen.findByRole('row', { name: /Приглашение/ });
+  return api;
 }
 
-const row = (subject: string) => screen.getByRole('row', { name: new RegExp(subject) });
-const click = (scope: HTMLElement, name: string) =>
-  userEvent.click(within(scope).getByRole('button', { name }));
-const openTab = (name: RegExp) => userEvent.click(screen.getByRole('tab', { name }));
+const lastFilter = (api: ReturnType<typeof fakeSendsApi>) => api.listAll.mock.lastCall?.[2];
 
 beforeEach(() => {
   vi.spyOn(adminApi, 'fetchSendSummary').mockResolvedValue([]);
@@ -27,100 +34,57 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('AllSends', () => {
-  it('shows the sends of every author', async () => {
+  it('names the senders, even those without a name', async () => {
     await show();
 
-    expect(row('Приглашение на вебинар')).toHaveTextContent('sender@example.com');
-    expect(row('Анонс обучения')).toHaveTextContent('anna.petrova@example.com');
+    expect(screen.getByRole('row', { name: /Приглашение/ })).toHaveTextContent('Анна');
+    expect(screen.getByRole('row', { name: /Анонс/ })).toHaveTextContent('Без имени (12345678)');
   });
 
-  it('lets an administrator only look at someone else’s send', async () => {
+  it('shows who canceled and offers only viewing for someone else’s send', async () => {
     await show();
 
-    const buttons = within(row('Анонс обучения')).getAllByRole('button');
+    const row = screen.getByRole('row', { name: /Анонс/ });
+    const names = within(row)
+      .getAllByRole('button')
+      .map((button) => button.textContent);
 
-    expect(buttons.map((button) => button.textContent)).toEqual(['Получатели']);
+    expect(row).toHaveTextContent('Анна, ');
+    expect(names).toEqual(['Получатели']);
   });
 
-  it('lets the author edit a scheduled send and resend a failed one', async () => {
-    await show();
-
-    expect(
-      within(row('Приглашение на вебинар')).getByRole('button', { name: 'Изменить' }),
-    ).toBeInTheDocument();
-    await openTab(/С ошибками/);
-    await click(row('Опрос о столовой'), 'Повторить');
-
-    await vi.waitFor(() => expect(screen.queryByText('Опрос о столовой')).not.toBeInTheDocument());
-  });
-
-  it('shows who canceled a send', async () => {
-    await show();
-
-    await click(row('Приглашение на вебинар'), 'Отменить');
-    await userEvent.click(screen.getByRole('button', { name: 'Отменить отправку' }));
-    await vi.waitFor(() =>
-      expect(screen.queryByText('Приглашение на вебинар')).not.toBeInTheDocument(),
-    );
-    await openTab(/Отменённые/);
-
-    expect(row('Приглашение на вебинар')).toHaveTextContent(ADMIN);
-  });
-
-  it('filters by author and updates the tab counters', async () => {
-    await show();
+  it('filters by sender', async () => {
+    const api = await show();
 
     await userEvent.click(screen.getByLabelText('Автор'));
-    await userEvent.click(screen.getByRole('option', { name: 'anna.petrova@example.com' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Анна' }));
 
-    expect(row('Анонс обучения')).toBeInTheDocument();
-    expect(screen.queryByText('Приглашение на вебинар')).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Запланированные/ })).toHaveTextContent('(1)');
-  });
-
-  it('finds a send by a recipient address', async () => {
-    await show();
-
-    await userEvent.type(screen.getByLabelText('Тема или получатель'), 'partner@');
-
-    expect(row('Анонс обучения')).toBeInTheDocument();
-    expect(screen.queryByText('Приглашение на вебинар')).not.toBeInTheDocument();
+    expect(lastFilter(api)).toMatchObject({ senderId: 'u1' });
   });
 
   it('filters by date', async () => {
-    await show();
+    const api = await show();
 
-    fireEvent.change(screen.getByLabelText('С даты'), { target: { value: '2027-01-01' } });
+    fireEvent.change(screen.getByLabelText('С даты'), { target: { value: '2030-01-05' } });
 
-    expect(screen.getByText('Здесь пока пусто')).toBeInTheDocument();
+    expect(lastFilter(api)).toMatchObject({ dateFrom: startOfDayIso('2030-01-05') });
   });
 
-  it('shows errors of someone else’s failed send without offering to resend it', async () => {
-    await show();
-    await openTab(/С ошибками/);
+  it('searches after a pause in typing', async () => {
+    const api = await show();
 
-    await click(row('Опрос о столовой'), 'Получатели');
-    expect(screen.getByRole('dialog')).toHaveTextContent('Ящик получателя не найден');
-    await userEvent.click(screen.getByRole('button', { name: /закрыть|close/i }));
-    const other = within(row('Напоминание об отпусках'));
-    expect(other.queryByRole('button', { name: 'Повторить' })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Тема или получатель'), 'partner');
+
+    await vi.waitFor(() => expect(lastFilter(api)).toMatchObject({ query: 'partner' }));
+    expect(api.listAll.mock.calls.length).toBeLessThan(4);
   });
 
-  it('keeps the server send log on its own tab without the demo warning', async () => {
+  it('keeps the send log on its own tab', async () => {
     await show();
 
-    await openTab(/Журнал/);
+    await userEvent.click(screen.getByRole('tab', { name: /Журнал/ }));
 
     expect(await screen.findByText('Нет отправок за выбранный период')).toBeInTheDocument();
-    expect(screen.queryByText('Это тестовые данные')).not.toBeInTheDocument();
-  });
-
-  it('explains a loading failure', async () => {
-    const api = createDemoSendsApi(() => NOW);
-    api.listAll = () => Promise.reject(new ApiError('network_error', 'x', 0));
-
-    render(<AllSends actor={ADMIN} api={api} />);
-
-    expect(await screen.findByText('Нет связи с сервером.')).toBeInTheDocument();
+    expect(screen.queryByText('Письма пока не отправляются')).not.toBeInTheDocument();
   });
 });

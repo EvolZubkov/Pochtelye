@@ -27,14 +27,12 @@ type PageContext = Pick<WorkspaceProps, 'user' | 'onNavigate'> & {
   onOpen: (template: TemplateSummary) => void;
 };
 
-const actorName = (user: Me) => user.email ?? user.displayName ?? user.id;
-
 const PAGES: Record<PageRoute, (context: PageContext) => ReactNode> = {
   home: (context) => <Home {...context} />,
   templates: ({ onOpen }) => <Templates onOpen={onOpen} />,
-  sends: ({ user }) => <MySends actor={actorName(user)} />,
+  sends: () => <MySends />,
   settings: () => <Settings />,
-  'all-sends': ({ user }) => <AllSends actor={actorName(user)} />,
+  'all-sends': () => <AllSends />,
   users: () => <UsersPanel />,
   groups: () => <GroupsPanel />,
   audiences: () => <AudiencesPanel />,

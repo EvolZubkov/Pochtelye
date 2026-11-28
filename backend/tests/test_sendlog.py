@@ -1,7 +1,7 @@
 import time
 from datetime import UTC, datetime, timedelta
 
-from app.repository import NewSend, SendFilter, SendStatus
+from app.repository import NewSend, SendFilter, SendLogStatus
 from tests.conftest import ADMIN_SUB, EDITOR_SUB
 
 
@@ -9,7 +9,7 @@ def _as(sub):
     return {"x-test-sub": sub}
 
 
-def _send(repository, sender, recipients, status=SendStatus.SENT, subject="Тема"):
+def _send(repository, sender, recipients, status=SendLogStatus.SENT, subject="Тема"):
     return repository.record_send(
         NewSend(
             sender_id=sender.id,
@@ -56,7 +56,7 @@ def test_filters_by_sender_and_dates(repository):
 def test_summary_counts_messages_recipients_and_failures(repository):
     user = repository.ensure_admin("a")
     _send(repository, user, ["x@rt.ru", "y@rt.ru"])
-    _send(repository, user, ["z@rt.ru"], status=SendStatus.FAILED)
+    _send(repository, user, ["z@rt.ru"], status=SendLogStatus.FAILED)
 
     [row] = repository.summarize_senders(SendFilter())
 

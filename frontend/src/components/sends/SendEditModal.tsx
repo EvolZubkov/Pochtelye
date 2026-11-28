@@ -1,21 +1,37 @@
-import { Banner, Button, Input, Modal, Stack, Textarea } from '@universityrt/ui-kit';
+import { Banner, Button, Input, Modal, Skeleton, Stack, Textarea } from '@universityrt/ui-kit';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { ApiError } from '../../api/client';
+import type { SendDetail, SendItem, SendsApi } from '../../api/sends';
 import { fromLocalInput, toLocalInput } from '../../format';
+import { useAsync } from '../../hooks/useAsync';
 import { errorMessage, t } from '../../i18n';
-import { canEditDetails, parseRecipients } from '../../sends/rules';
-import type { SendChanges, SendJob } from '../../sends/types';
+import { isEmail, parseRecipients } from '../../sends/recipients';
 
 interface SendEditModalProps {
-  job: SendJob;
-  onSave: (changes: SendChanges) => Promise<void>;
+  job: SendItem;
+  api: SendsApi;
   onSaved: () => void;
   onClose: () => void;
 }
 
-export function SendEditModal({ job, onSave, onSaved, onClose }: SendEditModalProps) {
+export function SendEditModal({ job, api, onSaved, onClose }: SendEditModalProps) {
+  const detail = useAsync(() => api.get(job.id), [job.id]);
+
+  return (
+    <Modal open size="m" title={t.sends.form.title} onClose={onClose}>
+      {detail.status === 'loading' && <Skeleton aria-label={t.common.loading} />}
+      {detail.status === 'error' && <Banner tone="error" title={errorMessage(detail.error)} />}
+      {detail.status === 'ready' && (
+        <EditForm job={detail.data} api={api} onSaved={onSaved} onClose={onClose} />
+      )}
+    </Modal>
+  );
+}
+
+function EditForm({ job, api, onSaved, onClose }: SendEditModalProps & { job: SendDetail }) {
   const labels = t.sends.form;
-  const editable = canEditDetails(job);
+  const editable = job.canEditDetails;
   const [subject, setSubject] = useState(job.subject);
   const [time, setTime] = useState(() => toLocalInput(job.sendAt));
   const [recipients, setRecipients] = useState(() =>
@@ -27,18 +43,27 @@ export function SendEditModal({ job, onSave, onSaved, onClose }: SendEditModalPr
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
+  const changes = () => {
+    const emails = parseRecipients(recipients);
+    if (!emails.every(isEmail)) throw new ApiError('bad_email', 'bad_email', 400);
+    // Неизменённое время не отправляем: в поле ввода нет секунд.
+    const timeChanged = time !== toLocalInput(job.sendAt);
+    if (editable && timeChanged && !time) {
+      throw new ApiError('time_in_past', 'time_in_past', 400);
+    }
+    return {
+      recipients: emails,
+      ...(editable ? { subject } : {}),
+      ...(editable && timeChanged ? { sendAt: fromLocalInput(time) } : {}),
+    };
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setPending(true);
     setError(null);
-    // Неизменённое время не отправляем: в поле ввода нет секунд.
-    const timeChanged = time !== toLocalInput(job.sendAt);
     try {
-      await onSave({
-        recipients: parseRecipients(recipients),
-        ...(editable ? { subject } : {}),
-        ...(editable && timeChanged ? { sendAt: fromLocalInput(time) } : {}),
-      });
+      await api.update(job.id, changes());
       onSaved();
     } catch (failure) {
       setError(failure);
@@ -47,42 +72,40 @@ export function SendEditModal({ job, onSave, onSaved, onClose }: SendEditModalPr
   };
 
   return (
-    <Modal open size="m" title={labels.title} onClose={onClose}>
-      <form onSubmit={submit}>
-        <Stack gap={4}>
-          {!editable && <Banner tone="info" title={labels.startedHint} />}
-          <Input
-            label={labels.subject}
-            value={subject}
-            onChange={(event) => setSubject(event.target.value)}
-            disabled={!editable}
-            fullWidth
-          />
-          <Input
-            type="datetime-local"
-            label={labels.sendAt}
-            value={time}
-            onChange={(event) => setTime(event.target.value)}
-            disabled={!editable}
-            fullWidth
-          />
-          <Textarea
-            label={labels.recipients}
-            hint={labels.recipientsHint}
-            value={recipients}
-            onChange={(event) => setRecipients(event.target.value)}
-            rows={6}
-            fullWidth
-          />
-          {error !== null && <Banner tone="error" title={errorMessage(error)} />}
-          <Button type="submit" loading={pending}>
-            {t.common.save}
-          </Button>
-          <Button type="button" variant="secondary" onClick={onClose} disabled={pending}>
-            {t.common.cancel}
-          </Button>
-        </Stack>
-      </form>
-    </Modal>
+    <form onSubmit={submit}>
+      <Stack gap={4}>
+        {!editable && <Banner tone="info" title={labels.startedHint} />}
+        <Input
+          label={labels.subject}
+          value={subject}
+          onChange={(event) => setSubject(event.target.value)}
+          disabled={!editable}
+          fullWidth
+        />
+        <Input
+          type="datetime-local"
+          label={labels.sendAt}
+          value={time}
+          onChange={(event) => setTime(event.target.value)}
+          disabled={!editable}
+          fullWidth
+        />
+        <Textarea
+          label={labels.recipients}
+          hint={labels.recipientsHint}
+          value={recipients}
+          onChange={(event) => setRecipients(event.target.value)}
+          rows={6}
+          fullWidth
+        />
+        {error !== null && <Banner tone="error" title={errorMessage(error)} />}
+        <Button type="submit" loading={pending}>
+          {t.common.save}
+        </Button>
+        <Button type="button" variant="secondary" onClick={onClose} disabled={pending}>
+          {t.common.cancel}
+        </Button>
+      </Stack>
+    </form>
   );
 }

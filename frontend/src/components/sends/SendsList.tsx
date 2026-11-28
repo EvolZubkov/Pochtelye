@@ -1,8 +1,10 @@
-import { Banner, EmptyState, Stack } from '@universityrt/ui-kit';
+import { Banner, EmptyState, Pagination, Skeleton, Stack } from '@universityrt/ui-kit';
 import { useState } from 'react';
+import { SEND_PAGE_SIZE } from '../../api/sends';
+import type { SendItem, SendPage, SendsApi } from '../../api/sends';
+import { totalPages } from '../../format';
+import type { SendPageState } from '../../hooks/useSendPage';
 import { errorMessage, t } from '../../i18n';
-import type { SendsApi } from '../../sends/api';
-import type { SendJob } from '../../sends/types';
 import { ConfirmModal } from '../ConfirmModal';
 import { RecipientsModal } from './RecipientsModal';
 import { SendEditModal } from './SendEditModal';
@@ -10,53 +12,61 @@ import { SendsTable } from './SendsTable';
 import type { SendAction } from './SendsTable';
 
 interface SendsListProps {
-  jobs: SendJob[];
+  list: SendPageState<SendPage>;
   api: SendsApi;
-  /** Кто выполняет действия. */
-  actor: string;
-  showAuthor?: boolean;
-  onChanged: () => void;
+  showSender?: boolean;
 }
 
-type Dialog = { action: Exclude<SendAction, 'retry'>; job: SendJob } | null;
+type Dialog = { action: Exclude<SendAction, 'retry'>; job: SendItem } | null;
 
 /** Таблица отправок вместе с окнами и действиями над ними. */
-export function SendsList({ jobs, api, actor, showAuthor, onChanged }: SendsListProps) {
+export function SendsList({ list, api, showSender }: SendsListProps) {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [failure, setFailure] = useState<unknown>(null);
 
   const close = () => setDialog(null);
   const done = () => {
     close();
-    onChanged();
+    list.reload();
   };
-  const onAction = async (action: SendAction, job: SendJob) => {
+  const onAction = async (action: SendAction, job: SendItem) => {
     setFailure(null);
     if (action !== 'retry') return setDialog({ action, job });
     try {
       await api.retry(job.id);
-      onChanged();
+      list.reload();
     } catch (error) {
       setFailure(error);
     }
   };
 
+  const rows = () => {
+    if (list.error !== null) return <Banner tone="error" title={errorMessage(list.error)} />;
+    if (list.data === null) return <Skeleton aria-label={t.common.loading} />;
+    if (list.data.items.length === 0) return <EmptyState title={t.sends.empty} />;
+    return (
+      <>
+        <SendsTable jobs={list.data.items} showSender={showSender} onAction={onAction} />
+        {list.data.total > SEND_PAGE_SIZE && (
+          <Pagination
+            page={list.page}
+            totalPages={totalPages(list.data.total, SEND_PAGE_SIZE)}
+            onChange={list.setPage}
+          />
+        )}
+      </>
+    );
+  };
+
   return (
     <Stack gap={4}>
       {failure !== null && <Banner tone="error" title={errorMessage(failure)} />}
-      {jobs.length === 0 ? (
-        <EmptyState title={t.sends.empty} />
-      ) : (
-        <SendsTable jobs={jobs} isOwn={api.isOwn} showAuthor={showAuthor} onAction={onAction} />
+      {rows()}
+      {dialog?.action === 'recipients' && (
+        <RecipientsModal job={dialog.job} api={api} onClose={close} />
       )}
-      {dialog?.action === 'recipients' && <RecipientsModal job={dialog.job} onClose={close} />}
       {dialog?.action === 'edit' && (
-        <SendEditModal
-          job={dialog.job}
-          onSave={(changes) => api.update(dialog.job.id, changes)}
-          onSaved={done}
-          onClose={close}
-        />
+        <SendEditModal job={dialog.job} api={api} onSaved={done} onClose={close} />
       )}
       {dialog?.action === 'cancel' && (
         <ConfirmModal
@@ -64,7 +74,7 @@ export function SendsList({ jobs, api, actor, showAuthor, onChanged }: SendsList
           text={t.sends.cancelText}
           confirmLabel={t.sends.cancelConfirm}
           onConfirm={async () => {
-            await api.cancel(dialog.job.id, actor);
+            await api.cancel(dialog.job.id);
             done();
           }}
           onClose={close}

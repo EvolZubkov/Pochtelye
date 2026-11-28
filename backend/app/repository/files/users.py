@@ -155,6 +155,11 @@ class UsersFiles:
         self._change_user(user_id, {"last_seen_at": encode_time(now)})
 
     @locked
+    def get_user_labels(self, user_ids: list[str]) -> dict[str, str]:
+        found = [self._users.get(user_id) for user_id in user_ids]
+        return {r["id"]: label for r in found if r and (label := r["display_name"] or r["email"])}
+
+    @locked
     def count_users_by_audience(self, audience_id: str) -> int:
         return len(self._users.find(lambda r: alive(r) and r["audience_id"] == audience_id))
 

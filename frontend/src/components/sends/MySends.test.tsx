@@ -2,124 +2,155 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client';
-import { createDemoSendsApi } from '../../sends/api';
+import { fakeSendsApi, sendDetail, sendItem, sendPage } from '../../test/sends';
 import { MySends } from './MySends';
 
-const NOW = new Date('2026-12-01T10:00:00Z');
-const ME = 'sender@example.com';
-
-async function show() {
-  render(<MySends actor={ME} api={createDemoSendsApi(() => NOW)} />);
-  await screen.findByText('Приглашение на вебинар');
+async function show(api = fakeSendsApi()) {
+  render(<MySends api={api} />);
+  await screen.findByRole('row', { name: /Приглашение/ });
+  return api;
 }
 
-const row = (subject: string) => screen.getByRole('row', { name: new RegExp(subject) });
+const row = (subject = 'Приглашение') => screen.getByRole('row', { name: new RegExp(subject) });
 const click = (scope: HTMLElement, name: string) =>
   userEvent.click(within(scope).getByRole('button', { name }));
-const openTab = (name: RegExp) => userEvent.click(screen.getByRole('tab', { name }));
+const button = (name: string) => screen.getByRole('button', { name });
+const edit = async () => {
+  await click(row(), 'Изменить');
+  return screen.findByLabelText(/^Получатели/);
+};
 
 describe('MySends', () => {
-  it('warns that the data is not real and lists upcoming sends and mailings', async () => {
+  it('says that nothing is sent yet and shows rows with counters', async () => {
     await show();
 
-    expect(screen.getByText('Это тестовые данные')).toBeInTheDocument();
-    expect(row('Приглашение на вебинар')).toHaveTextContent('Запланировано');
-    expect(row('Новости недели')).toHaveTextContent('Отправляется');
-    expect(row('Новости недели')).toHaveTextContent('2 из 5');
+    expect(screen.getByText('Письма пока не отправляются')).toBeInTheDocument();
+    expect(row()).toHaveTextContent('Запланировано');
+    expect(row()).toHaveTextContent('0 из 2');
+    expect(screen.getByRole('tab', { name: /Запланированные/ })).toHaveTextContent('(1)');
   });
 
-  it.each([
-    [/Отправленные/, 'Отчёт за квартал'],
-    [/С ошибками/, 'Опрос о столовой'],
-    [/Отменённые/, 'Встреча команды'],
-  ])('shows its own sends on tab %s', async (tab, subject) => {
-    await show();
+  it('loads the chosen tab', async () => {
+    const api = await show();
 
-    await openTab(tab);
+    await userEvent.click(screen.getByRole('tab', { name: /С ошибками/ }));
 
-    expect(row(subject)).toBeInTheDocument();
-    expect(screen.queryByText('Приглашение на вебинар')).not.toBeInTheDocument();
+    expect(api.list).toHaveBeenLastCalledWith('failed', 1);
   });
 
-  it('shows nobody else’s sends', async () => {
-    await show();
+  it('turns pages when there is more than one', async () => {
+    const api = await show(fakeSendsApi(sendPage([sendItem()], { total: 120 })));
 
-    expect(screen.queryByText('Анонс обучения')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Страница 2' }));
+
+    expect(api.list).toHaveBeenLastCalledWith('queue', 2);
   });
 
-  it('shows every recipient with the error text', async () => {
-    await show();
-    await openTab(/С ошибками/);
+  it('offers only the actions the server allows', async () => {
+    await show(
+      fakeSendsApi(sendPage([sendItem({ canEdit: false, canCancel: false, canRetry: true })])),
+    );
 
-    await click(row('Опрос о столовой'), 'Получатели');
+    const names = within(row())
+      .getAllByRole('button')
+      .map((node) => node.textContent);
 
-    const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent('Ящик получателя не найден');
+    expect(names).toEqual(['Получатели', 'Повторить']);
   });
 
-  it('edits the subject of a scheduled send', async () => {
-    await show();
+  it('shows an empty tab', async () => {
+    render(<MySends api={fakeSendsApi(sendPage([]))} />);
 
-    await click(row('Приглашение на вебинар'), 'Изменить');
+    expect(await screen.findByText('Здесь пока пусто')).toBeInTheDocument();
+  });
+
+  it('loads the recipients with the error text on demand', async () => {
+    const api = await show();
+    expect(api.get).not.toHaveBeenCalled();
+
+    await click(row(), 'Получатели');
+
+    expect(await screen.findByText('Ящик получателя не найден')).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('s1');
+  });
+
+  it('saves a new subject and reloads the list', async () => {
+    const api = await show();
+    await edit();
+
     const subject = screen.getByLabelText(/^Тема/);
     await userEvent.clear(subject);
-    await userEvent.type(subject, 'Вебинар перенесён');
-    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await userEvent.type(subject, 'Перенос');
+    await userEvent.click(button('Сохранить'));
 
-    expect(await screen.findByText('Вебинар перенесён')).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.update).toHaveBeenCalledWith('s1', { subject: 'Перенос', recipients: ['a@rt.ru'] });
+    expect(api.list).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the form open and explains a rejected change', async () => {
-    await show();
+  it('checks addresses before saving', async () => {
+    const api = await show();
+    await userEvent.type(await edit(), '\nне почта');
 
-    await click(row('Приглашение на вебинар'), 'Изменить');
-    await userEvent.clear(screen.getByLabelText(/^Получатели/));
-    await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    await userEvent.click(button('Сохранить'));
 
-    expect(await screen.findByText('Укажите хотя бы одного получателя.')).toBeInTheDocument();
+    expect(await screen.findByText('Проверьте адреса электронной почты.')).toBeInTheDocument();
+    expect(api.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps the form open and explains a change the server rejected', async () => {
+    const api = fakeSendsApi();
+    api.update.mockRejectedValue(new ApiError('time_in_past', 'x', 400));
+    await show(api);
+    await edit();
+
+    await userEvent.click(button('Сохранить'));
+
+    expect(
+      await screen.findByText('Время отправки должно быть в будущем.'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
   it('locks subject and time once sending has started', async () => {
-    await show();
-
-    await click(row('Новости недели'), 'Изменить');
+    const api = fakeSendsApi(sendPage(), sendDetail({ canEditDetails: false }));
+    await show(api);
+    await edit();
 
     expect(screen.getByLabelText(/^Тема/)).toBeDisabled();
     expect(screen.getByLabelText(/^Когда отправить/)).toBeDisabled();
-    expect(screen.getByLabelText(/^Получатели/)).toBeEnabled();
+    await userEvent.click(button('Сохранить'));
+
+    expect(api.update).toHaveBeenCalledWith('s1', { recipients: ['a@rt.ru'] });
   });
 
-  it('cancels a scheduled send after confirmation', async () => {
-    await show();
+  it('cancels after confirmation', async () => {
+    const api = await show();
 
-    await click(row('Приглашение на вебинар'), 'Отменить');
-    await userEvent.click(screen.getByRole('button', { name: 'Отменить отправку' }));
-    await vi.waitFor(() =>
-      expect(screen.queryByText('Приглашение на вебинар')).not.toBeInTheDocument(),
-    );
-    await openTab(/Отменённые/);
+    await click(row(), 'Отменить');
+    expect(api.cancel).not.toHaveBeenCalled();
+    await userEvent.click(button('Отменить отправку'));
 
-    expect(row('Приглашение на вебинар')).toBeInTheDocument();
+    expect(api.cancel).toHaveBeenCalledWith('s1');
   });
 
-  it('retries a failed send', async () => {
-    await show();
-    await openTab(/С ошибками/);
+  it('retries a failed send and explains a failure', async () => {
+    const api = fakeSendsApi(sendPage([sendItem({ canRetry: true })]));
+    api.retry.mockRejectedValue(new ApiError('not_editable', 'x', 400));
+    await show(api);
 
-    await click(row('Опрос о столовой'), 'Повторить');
+    await click(row(), 'Повторить');
 
-    expect(await screen.findByText('Здесь пока пусто')).toBeInTheDocument();
-    await openTab(/Запланированные/);
-    expect(row('Опрос о столовой')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Это действие уже недоступно для отправки.'),
+    ).toBeInTheDocument();
   });
 
   it('explains a loading failure', async () => {
-    const api = createDemoSendsApi(() => NOW);
-    api.list = () => Promise.reject(new ApiError('network_error', 'x', 0));
+    const api = fakeSendsApi();
+    api.list.mockRejectedValue(new ApiError('network_error', 'x', 0));
 
-    render(<MySends actor={ME} api={api} />);
+    render(<MySends api={api} />);
 
     expect(await screen.findByText('Нет связи с сервером.')).toBeInTheDocument();
   });

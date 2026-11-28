@@ -16,7 +16,7 @@ from app.repository import (
     NewUser,
     Role,
     SendFilter,
-    SendStatus,
+    SendLogStatus,
     SqlRepository,
     TemplateScope,
 )
@@ -43,7 +43,7 @@ def _fill(repository):
         NewUser(email="a@rt.ru", role=Role.EDITOR, sub="s1", group_id=group.id)
     )
     template = repository.create_template(_template())
-    repository.record_send(NewSend(user.id, user.email, "Тема", ("x@rt.ru",), SendStatus.SENT))
+    repository.record_send(NewSend(user.id, user.email, "Тема", ("x@rt.ru",), SendLogStatus.SENT))
     return audience, group, user, template
 
 
@@ -157,7 +157,14 @@ def test_export_moves_the_database_into_files(tmp_path):
     counts = export_database(make_engine(url), tmp_path / "data")
 
     target = FileRepository(tmp_path / "data")
-    assert counts == {"users": 1, "audiences": 1, "groups": 1, "templates": 1, "sendlog": 1}
+    assert counts == {
+        "users": 1,
+        "audiences": 1,
+        "groups": 1,
+        "templates": 1,
+        "sendlog": 1,
+        "sends": 0,
+    }
     assert target.get_user(user.id) == user
     assert target.get_template(template.id) == template
     assert target.get_group(group.id) == group

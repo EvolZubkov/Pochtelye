@@ -5,8 +5,10 @@ import { App } from './App';
 import { ApiError } from './api/client';
 import * as meApi from './api/me';
 import * as adminApi from './api/admin';
+import { sendsApi } from './api/sends';
 import * as templatesApi from './api/templates';
 import { errorMessage } from './i18n';
+import { sendPage } from './test/sends';
 
 const me = (over: Partial<meApi.Me> = {}): meApi.Me => ({
   id: 'id-1',
@@ -29,6 +31,8 @@ const USER_ITEMS = ['Главная', 'Шаблоны', 'Письма', 'Мои 
 const ADMIN_ITEMS = ['Конструктор', 'Все отправки', 'Пользователи', 'Группы', 'Аудитории'];
 
 beforeEach(() => {
+  vi.spyOn(sendsApi, 'list').mockResolvedValue(sendPage([]));
+  vi.spyOn(sendsApi, 'listAll').mockResolvedValue(sendPage([]));
   vi.spyOn(templatesApi, 'fetchTemplates').mockResolvedValue({ items: [], total: 0 });
   vi.spyOn(adminApi, 'fetchUsers').mockResolvedValue({ items: [], total: 0 });
   vi.spyOn(adminApi, 'fetchAudiences').mockResolvedValue([]);
@@ -104,9 +108,9 @@ describe('App sidebar', () => {
   });
 
   it.each([
-    ['#/sends', 'Мои отправки', 'Это тестовые данные'],
+    ['#/sends', 'Мои отправки', 'Письма пока не отправляются'],
     ['#/settings', 'Настройки', 'Это тестовый режим'],
-  ])('opens %s marked as a demo', async (hash, title, mark) => {
+  ])('opens %s with a notice about what does not work yet', async (hash, title, mark) => {
     signIn('editor', hash);
 
     render(<App />);
@@ -172,7 +176,7 @@ describe('App admin sections', () => {
     ['#/users', 'Пользователи', 'Пользователей не найдено'],
     ['#/admin', 'Пользователи', 'Пользователей не найдено'],
     ['#/audiences', 'Аудитории', 'Аудиторий нет'],
-    ['#/all-sends', 'Все отправки', 'Это тестовые данные'],
+    ['#/all-sends', 'Все отправки', 'Письма пока не отправляются'],
   ])('opens %s for admins', async (hash, title, content) => {
     signIn('admin', hash);
 
@@ -203,6 +207,7 @@ describe('App admin sections', () => {
       expect(adminApi.fetchGroups).not.toHaveBeenCalled();
       expect(adminApi.fetchAudiences).not.toHaveBeenCalled();
       expect(adminApi.fetchSendLog).not.toHaveBeenCalled();
+      expect(sendsApi.listAll).not.toHaveBeenCalled();
     },
   );
 });

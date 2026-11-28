@@ -1,8 +1,16 @@
-import { Modal, Table } from '@universityrt/ui-kit';
-import { t } from '../../i18n';
-import type { Recipient, SendJob } from '../../sends/types';
+import { Banner, Modal, Skeleton, Table } from '@universityrt/ui-kit';
+import type { Recipient, SendItem, SendsApi } from '../../api/sends';
+import { useAsync } from '../../hooks/useAsync';
+import { errorMessage, t } from '../../i18n';
 
-export function RecipientsModal({ job, onClose }: { job: SendJob; onClose: () => void }) {
+interface RecipientsModalProps {
+  job: SendItem;
+  api: SendsApi;
+  onClose: () => void;
+}
+
+export function RecipientsModal({ job, api, onClose }: RecipientsModalProps) {
+  const detail = useAsync(() => api.get(job.id), [job.id]);
   const columns = [
     { key: 'email', header: t.sends.recipient.email, render: (r: Recipient) => r.email },
     {
@@ -18,8 +26,18 @@ export function RecipientsModal({ job, onClose }: { job: SendJob; onClose: () =>
   ];
 
   return (
-    <Modal open size="l" title={job.subject} description={`${t.sends.from}: ${job.from}`} onClose={onClose}>
-      <Table columns={columns} rows={job.recipients} rowKey={(r) => r.email} />
+    <Modal
+      open
+      size="l"
+      title={job.subject}
+      description={`${t.sends.from}: ${job.from}`}
+      onClose={onClose}
+    >
+      {detail.status === 'loading' && <Skeleton aria-label={t.common.loading} />}
+      {detail.status === 'error' && <Banner tone="error" title={errorMessage(detail.error)} />}
+      {detail.status === 'ready' && (
+        <Table columns={columns} rows={detail.data.recipients} rowKey={(r) => r.email} />
+      )}
     </Modal>
   );
 }

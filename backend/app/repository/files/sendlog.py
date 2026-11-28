@@ -2,9 +2,9 @@ from app.repository.base import (
     NewSend,
     SenderSummary,
     SendFilter,
+    SendLogStatus,
     SendPage,
     SendRecord,
-    SendStatus,
 )
 from app.repository.convert import as_utc
 from app.repository.files.base import locked
@@ -20,7 +20,7 @@ def to_record(record: dict) -> SendRecord:
         sent_at=decode_time(record["sent_at"]),
         subject=record["subject"],
         recipients=tuple(record["recipients"]),
-        status=SendStatus(record["status"]),
+        status=SendLogStatus(record["status"]),
         error_code=record["error_code"],
         template_id=record["template_id"],
     )
@@ -80,7 +80,7 @@ class SendLogFiles:
                 ),
                 messages=len(rows),
                 recipients=sum(r["recipient_count"] for r in rows),
-                failed=sum(r["status"] == SendStatus.FAILED.value for r in rows),
+                failed=sum(r["status"] == SendLogStatus.FAILED.value for r in rows),
                 last_sent_at=decode_time(rows[0]["sent_at"]),
             )
             for sender_id, rows in by_sender.items()

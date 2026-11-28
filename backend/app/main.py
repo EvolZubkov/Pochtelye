@@ -18,6 +18,8 @@ from app.repository.factory import build_repository
 from app.routes import router
 from app.routes_admin import router as admin_router
 from app.routes_editor import router as editor_router
+from app.routes_sends import admin_router as admin_sends_router
+from app.routes_sends import router as sends_router
 from app.routes_templates import router as templates_router
 
 log = structlog.get_logger()
@@ -82,6 +84,8 @@ def create_app(
     app.include_router(templates_router)
     app.include_router(admin_router)
     app.include_router(editor_router)
+    app.include_router(sends_router)
+    app.include_router(admin_sends_router)
     _mount_resources(app, settings.resources_dir)
     _mount_static(app, settings.static_dir)
     return app

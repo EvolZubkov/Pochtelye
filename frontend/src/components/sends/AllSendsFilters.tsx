@@ -1,28 +1,39 @@
 import { Cluster, Input, Select } from '@universityrt/ui-kit';
+import type { Person } from '../../api/sends';
 import { t } from '../../i18n';
-import type { SendFilter } from '../../sends/filter';
+import { personName } from '../../sends/view';
 
-interface AllSendsFiltersProps {
-  value: SendFilter;
-  authors: string[];
-  onChange: (value: SendFilter) => void;
+/** Поля фильтра как их вводят; даты в виде ГГГГ-ММ-ДД. */
+export interface FilterFields {
+  senderId: string;
+  from: string;
+  to: string;
+  query: string;
 }
 
-export function AllSendsFilters({ value, authors, onChange }: AllSendsFiltersProps) {
+export const NO_FILTER: FilterFields = { senderId: '', from: '', to: '', query: '' };
+
+interface AllSendsFiltersProps {
+  value: FilterFields;
+  senders: Person[];
+  onChange: (value: FilterFields) => void;
+}
+
+export function AllSendsFilters({ value, senders, onChange }: AllSendsFiltersProps) {
   const labels = t.sends.filter;
-  const set = (change: Partial<SendFilter>) => onChange({ ...value, ...change });
+  const set = (change: Partial<FilterFields>) => onChange({ ...value, ...change });
   const options = [
     { value: '', label: t.common.all },
-    ...authors.map((author) => ({ value: author, label: author })),
+    ...senders.map((sender) => ({ value: sender.id, label: personName(sender) })),
   ];
 
   return (
     <Cluster gap={3}>
       <Select
         label={labels.author}
-        value={value.author}
+        value={value.senderId}
         options={options}
-        onChange={(author) => set({ author })}
+        onChange={(senderId) => set({ senderId })}
       />
       <Input
         type="date"
@@ -39,6 +50,7 @@ export function AllSendsFilters({ value, authors, onChange }: AllSendsFiltersPro
       <Input
         label={labels.query}
         value={value.query}
+        maxLength={200}
         onChange={(event) => set({ query: event.target.value })}
       />
     </Cluster>

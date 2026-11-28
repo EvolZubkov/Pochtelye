@@ -66,6 +66,13 @@ export async function apiGet<T>(path: string): Promise<T> {
   return (await request<T>('GET', path)).data as T;
 }
 
+export async function apiGetWithMeta<T>(
+  path: string,
+): Promise<{ data: T; meta: Record<string, unknown> }> {
+  const envelope = await request<T>('GET', path);
+  return { data: envelope.data as T, meta: envelope.meta ?? {} };
+}
+
 export async function apiGetPage<T>(path: string): Promise<Page<T>> {
   const envelope = await request<T[]>('GET', path);
   const total = envelope.meta?.total;

@@ -1,5 +1,5 @@
 import { ApiError } from '../api/client';
-import { isEmail } from './rules';
+import { isEmail } from './recipients';
 
 export interface MailSettings {
   server: string;

@@ -15,7 +15,7 @@ import { useAsync } from '../hooks/useAsync';
 import { errorMessage, t } from '../i18n';
 import { mailSettingsApi } from '../sends/mailSettings';
 import type { MailSettings, MailSettingsApi } from '../sends/mailSettings';
-import { parseRecipients } from '../sends/rules';
+import { parseRecipients } from '../sends/recipients';
 
 export function Settings({ api = mailSettingsApi }: { api?: MailSettingsApi }) {
   const state = useAsync(api.load);

@@ -5,6 +5,8 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
+from app.repository.sends_base import SendJobRepository
+
 
 class Role(StrEnum):
     ADMIN = "admin"
@@ -91,6 +93,10 @@ class UserRepository(Protocol):
         ...
 
     def touch_last_seen(self, user_id: str, now: datetime) -> None: ...
+
+    def get_user_labels(self, user_ids: list[str]) -> dict[str, str]:
+        """Имя (или почта) по id, включая удалённых; без них id пропускается."""
+        ...
 
     def count_users_by_audience(self, audience_id: str) -> int: ...
 
@@ -241,7 +247,7 @@ class TemplateRepository(Protocol):
         ...
 
 
-class SendStatus(StrEnum):
+class SendLogStatus(StrEnum):
     SENT = "sent"
     FAILED = "failed"
 
@@ -252,7 +258,7 @@ class NewSend:
     sender_email: str | None
     subject: str
     recipients: tuple[str, ...]
-    status: SendStatus
+    status: SendLogStatus
     error_code: str | None = None
     template_id: str | None = None
 
@@ -265,7 +271,7 @@ class SendRecord:
     sent_at: datetime
     subject: str
     recipients: tuple[str, ...]
-    status: SendStatus
+    status: SendLogStatus
     error_code: str | None
     template_id: str | None
 
@@ -309,6 +315,7 @@ class Repository(
     GroupRepository,
     TemplateRepository,
     SendLogRepository,
+    SendJobRepository,
     Protocol,
 ):
     """Полное хранилище приложения."""

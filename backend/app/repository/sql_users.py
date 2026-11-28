@@ -195,6 +195,11 @@ class UsersMixin:
             if row is not None:
                 row.last_seen_at = now
 
+    def get_user_labels(self, user_ids: list[str]) -> dict[str, str]:
+        with self._sessions() as session:
+            rows = session.scalars(select(UserRow).where(UserRow.id.in_(user_ids)))
+            return {r.id: label for r in rows if (label := r.display_name or r.email)}
+
     def count_users_by_audience(self, audience_id: str) -> int:
         with self._sessions() as session:
             return (

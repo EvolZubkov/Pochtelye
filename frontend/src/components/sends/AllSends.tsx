@@ -1,64 +1,59 @@
-import { Banner, Skeleton, Stack, Tabs } from '@universityrt/ui-kit';
+import { Banner, Stack, Tabs } from '@universityrt/ui-kit';
 import { useState } from 'react';
-import { useAsync, useReload } from '../../hooks/useAsync';
-import { errorMessage, t } from '../../i18n';
-import { sendsApi } from '../../sends/api';
-import type { SendsApi } from '../../sends/api';
-import { NO_FILTER, authorsOf, filterJobs } from '../../sends/filter';
-import { jobsInTab, tabItems } from '../../sends/tabs';
-import type { SendTab } from '../../sends/tabs';
+import { sendsApi } from '../../api/sends';
+import type { SendTab, SendsApi } from '../../api/sends';
+import { endOfDayIso, startOfDayIso } from '../../format';
+import { useDebounced } from '../../hooks/useDebounced';
+import { useSendPage } from '../../hooks/useSendPage';
+import { t } from '../../i18n';
+import { tabItems } from '../../sends/view';
 import { SendLogPanel } from '../admin/SendLogPanel';
-import { AllSendsFilters } from './AllSendsFilters';
+import { AllSendsFilters, NO_FILTER } from './AllSendsFilters';
 import { SendsList } from './SendsList';
 
-interface AllSendsProps {
-  actor: string;
-  api?: SendsApi;
-}
+const SEARCH_DELAY_MS = 300;
 
-/** Отправки всех пользователей (демо) и журнал отправок с сервера. */
-export function AllSends({ actor, api = sendsApi }: AllSendsProps) {
-  const [version, reload] = useReload();
-  const sends = useAsync(api.listAll, [version]);
+/** Записи об отправках всех пользователей и прежний журнал отправок. */
+export function AllSends({ api = sendsApi }: { api?: SendsApi }) {
   const [tab, setTab] = useState<SendTab | 'log'>('queue');
   const [filter, setFilter] = useState(NO_FILTER);
+  const search = useDebounced(filter.query, SEARCH_DELAY_MS);
 
-  const jobs = sends.status === 'ready' ? sends.data : [];
-  const matching = filterJobs(jobs, filter);
-
-  const content = () => {
-    if (tab === 'log') return <SendLogPanel />;
-    if (sends.status === 'loading') return <Skeleton aria-label={t.common.loading} />;
-    if (sends.status === 'error') {
-      return <Banner tone="error" title={errorMessage(sends.error)} />;
-    }
-    return (
-      <>
-        <Banner tone="warning" title={t.sends.demoTitle}>
-          {t.sends.demoHint}
-        </Banner>
-        <AllSendsFilters value={filter} authors={authorsOf(jobs)} onChange={setFilter} />
-        <SendsList
-          jobs={jobsInTab(matching, tab)}
-          api={api}
-          actor={actor}
-          showAuthor
-          onChanged={reload}
-        />
-      </>
-    );
+  const listTab: SendTab = tab === 'log' ? 'queue' : tab;
+  const request = {
+    senderId: filter.senderId,
+    dateFrom: startOfDayIso(filter.from),
+    dateTo: endOfDayIso(filter.to),
+    query: search,
   };
+  const list = useSendPage(JSON.stringify([listTab, request]), (page) =>
+    api.listAll(listTab, page, request),
+  );
 
   return (
     <Stack gap={4}>
       <Tabs
-        items={[...tabItems(matching), { id: 'log' as const, label: t.sends.logTab }]}
+        items={[...tabItems(list.counts), { id: 'log' as const, label: t.sends.logTab }]}
         value={tab}
         onChange={setTab}
         hidePanel
         listAriaLabel={t.sends.tabsLabel}
       />
-      {content()}
+      {tab === 'log' ? (
+        <SendLogPanel />
+      ) : (
+        <>
+          <Banner tone="warning" title={t.sends.noticeTitle}>
+            {t.sends.noticeHint}
+          </Banner>
+          <AllSendsFilters
+            value={filter}
+            senders={list.latest?.senders ?? []}
+            onChange={setFilter}
+          />
+          <SendsList list={list} api={api} showSender />
+        </>
+      )}
     </Stack>
   );
 }
