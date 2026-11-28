@@ -16,6 +16,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Отправка через Exchange (ADR-0006); пока нужна только скрипту проверки.
+exchange = ["exchangelib>=5.2,<6.0"]
 dev = [
     "pytest>=8",
     "pytest-cov>=5",
