@@ -36,3 +36,5 @@ coverage/
 Thumbs.db
 *.egg-info/
 .dev/
+# Файловое хранилище: персональные данные
+backend/data/

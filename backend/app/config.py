@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     # Режим dev включает вход без JWT и делает dev-пользователя админом: только явно, ENV=dev.
     env: str = "prod"
     database_url: str = "sqlite:///./pochtelye.sqlite3"
+    # Папка файлового хранилища (ADR-0006). Если задана, база не используется.
+    data_dir: str | None = None
     log_level: str = "INFO"
     # Каталог собранного фронтенда (frontend/dist). Если не задан или не существует, не раздаём.
     static_dir: str | None = "../frontend/dist"

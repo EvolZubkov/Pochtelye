@@ -5,7 +5,8 @@ from app.config import Settings
 from app.identity import Identity
 from app.main import create_app
 from app.platform import StubPlatformClient
-from app.repository import NewUser, Role, SqlRepository
+from app.repository import NewUser, Repository, Role, SqlRepository
+from app.repository.files import FileRepository
 from app.repository.sql import Base, make_engine
 
 ADMIN_SUB = "admin-0000"
@@ -21,8 +22,11 @@ class HeaderIdentityProvider:
         return Identity(sub=request.headers["x-test-sub"])
 
 
-@pytest.fixture
-def repository() -> SqlRepository:
+@pytest.fixture(params=["sql", "files"])
+def repository(request, tmp_path_factory) -> Repository:
+    """Каждый тест с хранилищем идёт и на базе, и на файлах."""
+    if request.param == "files":
+        return FileRepository(tmp_path_factory.mktemp("data"))
     engine = make_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     return SqlRepository(engine)

@@ -3,7 +3,7 @@
 Запуск из backend:
     .venv\\Scripts\\python -m app.import_v2 D:\\path\\to\\cache
 
-База берётся из DATABASE_URL, как у приложения. Повторный запуск дублей не создаёт:
+Хранилище (DATA_DIR или DATABASE_URL) то же, что у приложения. Повторный запуск дублей не создаёт:
 шаблон с тем же названием и категорией пропускается (и не перезаписывается).
 Личные шаблоны не переносятся.
 """
@@ -16,9 +16,8 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from app.config import Settings
-from app.migrate import upgrade_database
-from app.repository import NewTemplate, Repository, SqlRepository, TemplateScope
-from app.repository.sql import make_engine
+from app.repository import NewTemplate, Repository, TemplateScope
+from app.repository.factory import build_repository
 from app.routes_templates import TemplateCreate
 
 # Владельца-человека у перенесённых шаблонов нет: общие шаблоны правит администратор.
@@ -95,9 +94,7 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("Укажите каталог ресурсов v2: python -m app.import_v2 <путь к cache>")
         return 2
-    database_url = Settings().database_url
-    upgrade_database(database_url)
-    repository = SqlRepository(make_engine(database_url))
+    repository = build_repository(Settings())
     report = import_shared_templates(repository, Path(argv[0]))
     print(f"Добавлено: {report.created}, пропущено (уже есть): {report.skipped}")
     for name, reason in report.failed:
