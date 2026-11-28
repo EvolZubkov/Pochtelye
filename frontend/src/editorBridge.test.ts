@@ -58,3 +58,66 @@ describe('editor bridge: opening a template from the address', () => {
     expect(openTemplate).not.toHaveBeenCalled();
   });
 });
+
+/** Спрашивает у моста режим редактора на указанной странице под указанной ролью. */
+async function editorMode(pathname: string, me: () => Response) {
+  const nativeFetch = vi.fn(async () => me());
+  const page = { fetch: nativeFetch, location: { origin: 'http://app', pathname, search: '' } };
+  const document = { addEventListener: vi.fn() };
+  new Function('window', 'document', source)(page, document);
+  const response = await (page.fetch as typeof fetch)('/api/mode');
+  return ((await response.json()) as { mode: string }).mode;
+}
+
+const meWith = (role: string) => () =>
+  new Response(JSON.stringify({ data: { role }, error: null, meta: null }));
+
+describe('editor bridge: administrator tools', () => {
+  it('turns them on for an administrator in the builder', async () => {
+    expect(await editorMode('/editor/admin.html', meWith('admin'))).toBe('admin');
+  });
+
+  it.each(['editor', 'user'])('keeps them off for the %s role', async (role) => {
+    expect(await editorMode('/editor/admin.html', meWith(role))).toBe('user');
+  });
+
+  it('keeps them off in the letter editor', async () => {
+    expect(await editorMode('/editor/index.html', meWith('admin'))).toBe('user');
+  });
+
+  it('keeps them off when the role is unknown', async () => {
+    const failed = () => new Response('сбой', { status: 500 });
+
+    expect(await editorMode('/editor/admin.html', failed)).toBe('user');
+  });
+});
+
+describe('editor bridge: preview only', () => {
+  it('shows the preview and leaves the draft alone', async () => {
+    const previewTemplate = vi.fn().mockResolvedValue(undefined);
+    const draft = vi.fn().mockResolvedValue(undefined);
+    const listeners: (() => void)[] = [];
+    const page = {
+      checkAndRestoreDraft: draft,
+      previewTemplate,
+      fetch: vi.fn(),
+      location: { origin: 'http://app', search: '?preview=abc&type=personal' },
+    };
+    const head = { appendChild: vi.fn() };
+    const classes = { add: vi.fn() };
+    const fakeDocument = {
+      addEventListener: (_: string, listener: () => void) => listeners.push(listener),
+      createElement: () => ({ textContent: '' }),
+      head,
+      documentElement: { classList: classes },
+    };
+    new Function('window', 'document', source)(page, fakeDocument);
+    listeners.forEach((listener) => listener());
+    await page.checkAndRestoreDraft();
+
+    expect(previewTemplate).toHaveBeenCalledWith('abc', 'personal');
+    expect(draft).not.toHaveBeenCalled();
+    expect(classes.add).toHaveBeenCalledWith('preview-only');
+    expect(head.appendChild).toHaveBeenCalledOnce();
+  });
+});

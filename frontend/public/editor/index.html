@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Почтелье</title>
   <link rel="icon" href="data:,">
-  <script src="bridge.js"></script>
+  <script src="bridge.js?v=4"></script>
   <script>
     (function () {
       try {
@@ -1192,6 +1192,9 @@
 
   <!-- User-специфичные модули -->
   <script src="js/user/userApp.js"></script>
+  <!-- Очистка блоков от исполняемого кода (v3); оставить при обновлении редактора -->
+  <script src="js/vendor/purify.min.js"></script>
+  <script src="block-guard.js"></script>
   <script src="js/user/userTemplates.js"></script>
   <script src="js/user/userEditor.js?v=20261116c"></script>
   <script src="js/user/userToolbar.js?v=20261116c"></script>

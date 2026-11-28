@@ -5,6 +5,7 @@ from pathlib import Path
 import structlog
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
 
 from app.config import Settings
 from app.editor_resources import RESOURCE_DIRS, load_editor_profile
@@ -112,7 +113,20 @@ def _mount_resources(app: FastAPI, resources_dir: str | None) -> None:
             )
 
 
+class FrontendFiles(StaticFiles):
+    """Файлы интерфейса: браузер хранит их, но перед использованием сверяет версию.
+
+    Без заголовка он сам решает, как долго не спрашивать сервер, и после обновления
+    приложения показывает старые скрипты редактора.
+    """
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def _mount_static(app: FastAPI, static_dir: str | None) -> None:
     # Монтируем после API-роутов, иначе "/" перехватит /api/*.
     if static_dir and Path(static_dir).is_dir():
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
+        app.mount("/", FrontendFiles(directory=static_dir, html=True), name="frontend")

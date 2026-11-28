@@ -6,6 +6,7 @@ from pydantic import Field, field_validator
 
 from app import permissions
 from app.access import Access, get_access
+from app.block_sanitizer import clean_blocks
 from app.deps import get_current_user, get_repository
 from app.envelope import CamelModel, Envelope, ok
 from app.repository import (
@@ -56,6 +57,7 @@ class TemplateCreate(CamelModel):
     preview: str | None = Field(default=None, max_length=MAX_PREVIEW_CHARS)
 
     _preview = field_validator("preview")(_image_data_url)
+    _blocks = field_validator("blocks")(clean_blocks)
 
 
 class TemplateUpdate(CamelModel):
@@ -65,6 +67,11 @@ class TemplateUpdate(CamelModel):
     preview: str | None = Field(default=None, max_length=MAX_PREVIEW_CHARS)
 
     _preview = field_validator("preview")(_image_data_url)
+
+    @field_validator("blocks")
+    @classmethod
+    def _blocks(cls, value: list[dict] | None) -> list[dict] | None:
+        return clean_blocks(value) if value is not None else None
 
 
 def _summary_dto(t: TemplateSummary) -> dict:
@@ -81,7 +88,8 @@ def _summary_dto(t: TemplateSummary) -> dict:
 
 
 def _full_dto(t: Template) -> dict:
-    return {**_summary_dto(t), "blocks": list(t.blocks)}
+    # Очистка и при выдаче: в хранилище могли остаться блоки, записанные раньше.
+    return {**_summary_dto(t), "blocks": clean_blocks(list(t.blocks))}
 
 
 def _load_readable(

@@ -7,7 +7,8 @@
  *   - конфиг и профиль   → /api/editor/*;
  *   - отправка, учётные данные, массовая рассылка, ресурсы пользователя
  *                         → «недоступно», пока не будут перенесены в v3;
- *   - heartbeat, jslog, mode → локальные заглушки без сети.
+ *   - heartbeat, jslog   → локальные заглушки без сети;
+ *   - mode               → «admin» в конструкторе для администратора.
  *
  * Загружается первым скриптом страницы. По мере переноса блоков на React
  * ненужные ветки удаляются.
@@ -103,6 +104,16 @@
         }
     }
 
+    // В v2 режим задавал сервер. Здесь конструктор — это admin.html, а инструменты
+    // администратора в нём (удалить, перенести общий шаблон) включает роль из /api/me.
+    // Настоящее право на действие всё равно проверяет API.
+    async function editorMode() {
+        if (!String(window.location.pathname).endsWith('/admin.html')) return 'user';
+        const { response, body } = await v3('/api/me');
+        const isAdmin = response.ok && body && body.data && body.data.role === 'admin';
+        return isAdmin ? 'admin' : 'user';
+    }
+
     const handlers = {
         'GET /api/templates/list': async () => {
             const all = (await listAll()).map(toLegacy);
@@ -187,7 +198,7 @@
             return json({ success: true, profile: result.body.data });
         },
 
-        'GET /api/mode': () => json({ success: true, mode: 'user', can_switch: false }),
+        'GET /api/mode': async () => json({ success: true, mode: await editorMode(), can_switch: false }),
         'POST /api/mode': () => json({ success: true, mode: 'user' }),
         'POST /api/heartbeat': () => json({ success: true }),
         'POST /api/jslog': () => json({ success: true }),
@@ -218,15 +229,43 @@
         }
     }
 
+    // Режим «только предпросмотр» для раздела «Шаблоны»: на странице видно одно окно с письмом.
+    const PREVIEW_STYLE = `
+        .preview-only body * { visibility: hidden; }
+        .preview-only #template-preview-modal, .preview-only #template-preview-modal * { visibility: visible; }
+        .preview-only #template-preview-modal .modal-content {
+            position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none;
+            margin: 0; border: 0; border-radius: 0;
+        }
+        .preview-only #template-preview-title,
+        .preview-only #template-preview-modal .modal-close,
+        .preview-only #template-preview-modal .modal-footer { display: none; }
+    `;
+
+    function showPreviewOnly() {
+        const style = document.createElement('style');
+        style.textContent = PREVIEW_STYLE;
+        document.head.appendChild(style);
+        document.documentElement.classList.add('preview-only');
+    }
+
+    // Предпросмотр открывается по адресу editor/index.html?preview=<id>&type=…
     // Открытие шаблона по адресу editor/index.html?template=<id>&type=shared|personal.
     // initUserApp вызывает checkAndRestoreDraft последним шагом запуска: оборачиваем его,
     // чтобы открыть шаблон, когда редактор уже готов. Восстановленный черновик не затираем.
     function openRequestedTemplate() {
         const params = new URLSearchParams(window.location.search);
         const id = params.get('template');
+        const previewId = params.get('preview');
         const restoreDraft = window.checkAndRestoreDraft;
-        if (!id || typeof restoreDraft !== 'function') return;
+        if ((!id && !previewId) || typeof restoreDraft !== 'function') return;
         const type = params.get('type') === 'personal' ? 'personal' : 'shared';
+        if (previewId) {
+            showPreviewOnly();
+            // Черновик не восстанавливаем: вопрос о нём закрыл бы письмо.
+            window.checkAndRestoreDraft = () => window.previewTemplate(previewId, type);
+            return;
+        }
         window.checkAndRestoreDraft = async function () {
             await restoreDraft();
             if (UserAppState.currentScreen !== 'editor') await window.openTemplate(id, type);

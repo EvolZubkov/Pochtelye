@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Модульный конструктор писем</title>
   <link rel="icon" href="data:,">
-  <script src="bridge.js"></script>
+  <script src="bridge.js?v=4"></script>
   <script>
     (function () {
       try {
@@ -18,7 +18,7 @@
       } catch (_) {}
     })();
   </script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="js/vendor/lucide.min.js"></script>
   <link rel="stylesheet" href="modular-styles.css">
   <link rel="stylesheet" href="theme-variables.css">
   <link rel="stylesheet" href="figma-gradient-panel.css">
@@ -657,6 +657,9 @@
 
   <!-- 2. Управление состоянием -->
   <script src="js/state.js"></script>
+  <!-- Очистка блоков от исполняемого кода (v3); оставить при обновлении редактора -->
+  <script src="js/vendor/purify.min.js"></script>
+  <script src="block-guard.js"></script>
   <script src="js/themeToggle.js"></script>
 
   <!-- 3. Базовая функциональность -->
