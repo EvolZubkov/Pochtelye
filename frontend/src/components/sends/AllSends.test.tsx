@@ -34,13 +34,12 @@ describe('AllSends', () => {
     expect(row('Анонс обучения')).toHaveTextContent('anna.petrova@example.com');
   });
 
-  it('lets an administrator cancel but not edit someone else’s send', async () => {
+  it('lets an administrator only look at someone else’s send', async () => {
     await show();
 
-    const buttons = within(row('Анонс обучения'));
+    const buttons = within(row('Анонс обучения')).getAllByRole('button');
 
-    expect(buttons.getByRole('button', { name: 'Отменить' })).toBeInTheDocument();
-    expect(buttons.queryByRole('button', { name: 'Изменить' })).not.toBeInTheDocument();
+    expect(buttons.map((button) => button.textContent)).toEqual(['Получатели']);
   });
 
   it('lets the author edit a scheduled send and resend a failed one', async () => {
@@ -58,12 +57,14 @@ describe('AllSends', () => {
   it('shows who canceled a send', async () => {
     await show();
 
-    await click(row('Анонс обучения'), 'Отменить');
+    await click(row('Приглашение на вебинар'), 'Отменить');
     await userEvent.click(screen.getByRole('button', { name: 'Отменить отправку' }));
-    await vi.waitFor(() => expect(screen.queryByText('Анонс обучения')).not.toBeInTheDocument());
+    await vi.waitFor(() =>
+      expect(screen.queryByText('Приглашение на вебинар')).not.toBeInTheDocument(),
+    );
     await openTab(/Отменённые/);
 
-    expect(row('Анонс обучения')).toHaveTextContent(ADMIN);
+    expect(row('Приглашение на вебинар')).toHaveTextContent(ADMIN);
   });
 
   it('filters by author and updates the tab counters', async () => {

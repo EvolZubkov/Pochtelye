@@ -7,7 +7,7 @@ import type { SendChanges, SendJob } from './types';
 export interface SendsApi {
   /** Отправки текущего пользователя. */
   list: () => Promise<SendJob[]>;
-  /** Своя ли отправка: изменять и повторять может только автор. */
+  /** Своя ли отправка: изменять, отменять и повторять может только автор. */
   isOwn: (job: SendJob) => boolean;
   /** Отправки всех пользователей: только для администратора. */
   listAll: () => Promise<SendJob[]>;
@@ -28,13 +28,11 @@ export function createDemoSendsApi(clock: () => Date = () => new Date()): SendsA
     if (!found) throw new ApiError('send_not_found', 'send_not_found', 404);
     return found;
   };
-  const change = async (id: string, apply: (job: SendJob) => SendJob) => {
-    const next = apply(find(id));
-    jobs = jobs.map((job) => (job.id === id ? next : job));
-  };
   const changeOwn = async (id: string, apply: (job: SendJob) => SendJob) => {
-    if (!isOwn(find(id))) throw new ApiError('forbidden', 'forbidden', 403);
-    await change(id, apply);
+    const found = find(id);
+    if (!isOwn(found)) throw new ApiError('forbidden', 'forbidden', 403);
+    const next = apply(found);
+    jobs = jobs.map((job) => (job.id === id ? next : job));
   };
 
   return {
@@ -42,7 +40,7 @@ export function createDemoSendsApi(clock: () => Date = () => new Date()): SendsA
     isOwn,
     listAll: async () => jobs,
     update: (id, changes) => changeOwn(id, (job) => applyEdit(job, changes, clock())),
-    cancel: (id, actor) => change(id, (job) => cancelJob(job, actor, clock())),
+    cancel: (id, actor) => changeOwn(id, (job) => cancelJob(job, actor, clock())),
     retry: (id) => changeOwn(id, (job) => retryJob(job, clock())),
   };
 }

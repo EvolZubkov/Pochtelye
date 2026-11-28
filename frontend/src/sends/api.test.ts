@@ -25,13 +25,14 @@ describe('demo sends', () => {
     expect(found?.canceled).toEqual({ by: 'admin@rt.ru', at: NOW.toISOString() });
   });
 
-  it('lets only the author change or resend', async () => {
+  it('lets only the author change, cancel or resend', async () => {
     const api = demo();
 
     await expect(api.update('6', { subject: 'Чужая' })).rejects.toMatchObject({
       code: 'forbidden',
     });
     await expect(api.retry('8')).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(api.cancel('6', 'admin@rt.ru')).rejects.toMatchObject({ code: 'forbidden' });
   });
 
   it('rejects an unknown send', async () => {

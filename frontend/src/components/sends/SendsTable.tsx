@@ -15,7 +15,7 @@ interface SendsTableProps {
 
 interface Rule {
   action: SendAction;
-  /** Изменять и повторять чужое письмо нельзя даже администратору. */
+  /** Отправка лежит в ящике автора: менять чужую не может и администратор (ADR-0006). */
   authorOnly: boolean;
   allowed: (job: SendJob) => boolean;
 }
@@ -24,7 +24,7 @@ const RULES: Rule[] = [
   { action: 'recipients', authorOnly: false, allowed: () => true },
   { action: 'edit', authorOnly: true, allowed: canEditRecipients },
   { action: 'retry', authorOnly: true, allowed: canRetry },
-  { action: 'cancel', authorOnly: false, allowed: canCancel },
+  { action: 'cancel', authorOnly: true, allowed: canCancel },
 ];
 
 const canceledText = ({ canceled }: SendJob) =>
