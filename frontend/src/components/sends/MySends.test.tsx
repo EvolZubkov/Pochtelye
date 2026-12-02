@@ -24,7 +24,7 @@ describe('MySends', () => {
   it('says that nothing is sent yet and shows rows with counters', async () => {
     await show();
 
-    expect(screen.getByText('Письма пока не отправляются')).toBeInTheDocument();
+    expect(screen.getByText('Отложенные письма пока не обновляются')).toBeInTheDocument();
     expect(row()).toHaveTextContent('Запланировано');
     expect(row()).toHaveTextContent('0 из 2');
     expect(screen.getByRole('tab', { name: /Запланированные/ })).toHaveTextContent('(1)');

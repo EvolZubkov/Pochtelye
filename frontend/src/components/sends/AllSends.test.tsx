@@ -85,6 +85,6 @@ describe('AllSends', () => {
     await userEvent.click(screen.getByRole('tab', { name: /Журнал/ }));
 
     expect(await screen.findByText('Нет отправок за выбранный период')).toBeInTheDocument();
-    expect(screen.queryByText('Письма пока не отправляются')).not.toBeInTheDocument();
+    expect(screen.queryByText('Отложенные письма пока не обновляются')).not.toBeInTheDocument();
   });
 });

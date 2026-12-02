@@ -8,6 +8,7 @@ import * as adminApi from './api/admin';
 import { sendsApi } from './api/sends';
 import * as templatesApi from './api/templates';
 import { errorMessage } from './i18n';
+import { credentialVault } from './sends/vault';
 import { sendPage } from './test/sends';
 
 const me = (over: Partial<meApi.Me> = {}): meApi.Me => ({
@@ -108,10 +109,11 @@ describe('App sidebar', () => {
   });
 
   it.each([
-    ['#/sends', 'Мои отправки', 'Письма пока не отправляются'],
-    ['#/settings', 'Настройки', 'Это тестовый режим'],
-  ])('opens %s with a notice about what does not work yet', async (hash, title, mark) => {
+    ['#/sends', 'Мои отправки', 'Отложенные письма пока не обновляются'],
+    ['#/settings', 'Настройки', 'Пароль хранится только на этом компьютере'],
+  ])('opens %s with its notice', async (hash, title, mark) => {
     signIn('editor', hash);
+    vi.spyOn(credentialVault, 'load').mockResolvedValue(null);
 
     render(<App />);
 
@@ -176,7 +178,7 @@ describe('App admin sections', () => {
     ['#/users', 'Пользователи', 'Пользователей не найдено'],
     ['#/admin', 'Пользователи', 'Пользователей не найдено'],
     ['#/audiences', 'Аудитории', 'Аудиторий нет'],
-    ['#/all-sends', 'Все отправки', 'Письма пока не отправляются'],
+    ['#/all-sends', 'Все отправки', 'Отложенные письма пока не обновляются'],
   ])('opens %s for admins', async (hash, title, content) => {
     signIn('admin', hash);
 

@@ -114,7 +114,127 @@
         return isAdmin ? 'admin' : 'user';
     }
 
+
+    // --- Почта: письма, встречи, подсказки ---------------------------------------------------
+    // Пароль хранит страница приложения (React), здесь он живёт только на время запроса.
+    const NOT_CONFIGURED = 'Подключение к почте не настроено. Откройте раздел «Настройки».';
+    const MAIL_MESSAGES = {
+        mail_auth_failed: 'Неверный логин или пароль. Обновите их в разделе «Настройки».',
+        mail_unreachable: 'Почтовый сервер недоступен. Проверьте сеть и повторите.',
+        mail_certificate: 'Сертификат почтового сервера не прошёл проверку.',
+        mail_mailbox_not_found: 'Ящик не найден. Проверьте адрес в разделе «Настройки».',
+        mail_access_denied: 'Нет прав на этот ящик.',
+        mail_recipient_not_found: 'Получатель не найден в адресной книге. Укажите адрес целиком.',
+        mail_server_not_allowed: 'Этот сервер почты не разрешён.',
+        too_many_attempts: 'Слишком много неверных паролей. Подождите 15 минут.',
+        mail_failed: 'Не удалось отправить. Повторите позже.',
+    };
+
+    async function mailConnection() {
+        const hook = window.parent && window.parent !== window ? window.parent.pochtelyeMail : null;
+        return hook ? hook.connection() : null;
+    }
+
+    function mailFailure(result) {
+        const code = result.body && result.body.error && result.body.error.code;
+        // Статус 401 редактор v2 понимает как «открыть свои настройки», здесь их нет.
+        const status = result.response.status === 401 ? 400 : result.response.status;
+        return failure(MAIL_MESSAGES[code] || errorMessage(result), status);
+    }
+
+    function connectionOf(connection) {
+        const { server, login, password, email } = connection;
+        return { server, login, password, email };
+    }
+
+    function messageBody(connection, data) {
+        const fromAddress = data.from_email && data.from_email !== connection.email ? data.from_email : null;
+        return {
+            connection: connectionOf(connection),
+            fromAddress,
+            subject: data.subject || '',
+            to: data.to || [],
+            cc: data.cc || [],
+            bcc: data.bcc || [],
+            htmlBody: data.html_body || '',
+            attachments: (data.attachments || []).map((a) => ({
+                name: a.name,
+                content: a.content,
+                mimeType: a.mime_type || 'application/octet-stream',
+            })),
+            utcOffset: Number.isFinite(data.timezone) ? data.timezone : 3,
+        };
+    }
+
+    async function sendMail(path, build, data, success) {
+        const connection = await mailConnection();
+        if (!connection) return failure(NOT_CONFIGURED, 400);
+        const result = await v3(path, jsonRequest('POST', build(connection, data)));
+        if (!result.response.ok) return mailFailure(result);
+        return json({ success: true, ...success(result.body.data) });
+    }
+
+    const mailHandlers = {
+        'GET /api/credentials/status': async () => {
+            const connection = await mailConnection();
+            if (!connection) return json({ exists: false, username: null, server: null });
+            return json({
+                exists: true,
+                server: connection.server,
+                username: connection.login,
+                from_email: connection.email,
+                default_senders: connection.fromAddresses || [],
+                has_password: true,
+            });
+        },
+
+        'POST /api/send/email': (url, data) =>
+            sendMail(
+                '/api/mail/letters',
+                (connection, d) => ({
+                    ...messageBody(connection, d),
+                    sendAt: d.send_at || null,
+                    importance: d.importance || 'normal',
+                    readReceipt: Boolean(d.read_receipt),
+                }),
+                data,
+                (sent) => ({
+                    message: data.send_at
+                        ? 'Письмо запланировано'
+                        : sent.copySaved === false
+                          ? 'Письмо отправлено (копия в «Отправленных» не сохранена)'
+                          : 'Письмо отправлено',
+                }),
+            ),
+
+        'POST /api/send/meeting': (url, data) =>
+            sendMail(
+                '/api/mail/meetings',
+                (connection, d) => ({
+                    ...messageBody(connection, d),
+                    location: d.location || '',
+                    start: d.start_dt,
+                    end: d.end_dt,
+                }),
+                data,
+                () => ({}),
+            ),
+
+        'GET /api/recipients/suggest': async (url) => {
+            const connection = await mailConnection();
+            if (!connection) return failure(NOT_CONFIGURED, 400);
+            const query = url.searchParams.get('q') || '';
+            const result = await v3(
+                '/api/mail/suggest',
+                jsonRequest('POST', { connection: connectionOf(connection), query }),
+            );
+            if (!result.response.ok) return mailFailure(result);
+            return json({ success: true, suggestions: result.body.data });
+        },
+    };
+
     const handlers = {
+        ...mailHandlers,
         'GET /api/templates/list': async () => {
             const all = (await listAll()).map(toLegacy);
             return json({

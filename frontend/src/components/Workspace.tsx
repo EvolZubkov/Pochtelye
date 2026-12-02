@@ -31,7 +31,7 @@ const PAGES: Record<PageRoute, (context: PageContext) => ReactNode> = {
   home: (context) => <Home {...context} />,
   templates: ({ user, onOpen }) => <Templates user={user} onOpen={onOpen} />,
   sends: () => <MySends />,
-  settings: () => <Settings />,
+  settings: ({ user }) => <Settings user={user} />,
   'all-sends': () => <AllSends />,
   users: () => <UsersPanel />,
   groups: () => <GroupsPanel />,
@@ -41,7 +41,7 @@ const PAGES: Record<PageRoute, (context: PageContext) => ReactNode> = {
 /** Содержимое выбранного раздела. Редакторы занимают всю область без заголовка. */
 export function Workspace({ user, route, params, onNavigate }: WorkspaceProps) {
   if (route === 'editor' || route === 'builder') {
-    return <EditorFrame key={`${route}?${params}`} mode={route} params={params} />;
+    return <EditorFrame key={`${route}?${params}`} mode={route} params={params} userId={user.id} />;
   }
   const onOpen = ({ id, scope }: TemplateSummary) =>
     onNavigate('editor', new URLSearchParams({ template: id, type: scope }).toString());

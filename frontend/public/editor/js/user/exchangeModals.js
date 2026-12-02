@@ -722,7 +722,12 @@ const ExchangeModals = (() => {
         }
     }
 
+    // В v3 подключение к почте настраивается в разделе «Настройки» приложения.
     async function openCredentials() {
+        if (window.parent && window.parent !== window) {
+            window.parent.location.hash = '#/settings';
+            return;
+        }
         _open('exchange-credentials-modal');
         _setActiveSettingsTab('exchange');
 
@@ -1221,7 +1226,7 @@ const ExchangeModals = (() => {
     async function openEmail() {
         const status = await _loadCredentialsStatus();
         if (!status.exists) {
-            Toast.info('Сначала настройте подключение к Exchange');
+            Toast.info('Сначала настройте подключение к почте в разделе «Настройки»');
             await openCredentials();
             return;
         }
@@ -1275,7 +1280,7 @@ const ExchangeModals = (() => {
     async function openMeeting() {
         const status = await _loadCredentialsStatus();
         if (!status.exists) {
-            Toast.info('Сначала настройте подключение к Exchange');
+            Toast.info('Сначала настройте подключение к почте в разделе «Настройки»');
             await openCredentials();
             return;
         }

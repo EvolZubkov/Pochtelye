@@ -1218,3 +1218,6 @@ body,
   background: #ffffff;
   border-radius: 8px;
 }
+
+/* Подключение к почте настраивается в разделе «Настройки» приложения, а не в редакторе. */
+#exchange-credentials-modal { display: none !important; }
