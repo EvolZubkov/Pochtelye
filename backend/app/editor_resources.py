@@ -23,8 +23,8 @@ RESOURCE_DIRS = (
     "fonts",
 )
 
-# Блоки почты и отправка пока не перенесены из v2: функции скрыты, код не удаляется.
-FEATURES = {"bulk_mail": False, "exchange_send": False}
+# Письма и встречи отправляются через Exchange; массовая рассылка ещё не перенесена из v2.
+FEATURES = {"bulk_mail": False, "exchange_send": True}
 
 EMPTY_CONFIG: dict[str, Any] = {"version": "1.0", "icons": {}}
 BUNDLED_PROFILES = Path(__file__).parent / "editor_data" / "profiles"

@@ -12,6 +12,8 @@ from app.editor_resources import RESOURCE_DIRS, load_editor_profile
 from app.errors import register_error_handlers
 from app.identity import DevIdentityProvider, IdentityProvider, PlatformJwtProvider
 from app.logging_setup import RequestIdMiddleware, configure_logging
+from app.mail import SenderBackend
+from app.mail.exchange import ExchangeSender, configure_exchange
 from app.platform import HttpPlatformClient, PlatformClient, PodStatus, StubPlatformClient
 from app.ratelimit import FailureLimiter
 from app.repository import Repository
@@ -19,11 +21,15 @@ from app.repository.factory import build_repository
 from app.routes import router
 from app.routes_admin import router as admin_router
 from app.routes_editor import router as editor_router
+from app.routes_mail import router as mail_router
 from app.routes_sends import admin_router as admin_sends_router
 from app.routes_sends import router as sends_router
 from app.routes_templates import router as templates_router
 
 log = structlog.get_logger()
+
+# После трёх неверных паролей подряд пауза: домен блокирует учётную запись за перебор.
+MAIL_MAX_WRONG_PASSWORDS = 3
 
 
 def _ensure_default_audience(repository: Repository, settings: Settings) -> None:
@@ -59,6 +65,7 @@ def create_app(
     repository: Repository | None = None,
     identity_provider: IdentityProvider | None = None,
     platform_client: PlatformClient | None = None,
+    sender: SenderBackend | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     configure_logging(settings.log_level)
@@ -78,6 +85,11 @@ def create_app(
     app.state.settings = settings
     app.state.repository = repository
     app.state.activation_limiter = FailureLimiter()
+    app.state.mail_limiter = FailureLimiter(max_failures=MAIL_MAX_WRONG_PASSWORDS)
+    if sender is None:
+        configure_exchange(settings.exchange_ca_file)
+        sender = ExchangeSender()
+    app.state.sender = sender
     app.state.identity_provider = identity_provider or _build_identity_provider(settings)
     app.add_middleware(RequestIdMiddleware)
     register_error_handlers(app)
@@ -85,6 +97,7 @@ def create_app(
     app.include_router(templates_router)
     app.include_router(admin_router)
     app.include_router(editor_router)
+    app.include_router(mail_router)
     app.include_router(sends_router)
     app.include_router(admin_sends_router)
     _mount_resources(app, settings.resources_dir)

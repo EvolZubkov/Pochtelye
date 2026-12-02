@@ -46,7 +46,7 @@ def test_config_prunes_entries_with_missing_files(resources):
 def test_config_without_resources_dir_is_empty_with_features():
     config = load_editor_config(None)
 
-    assert config["features"] == {"bulk_mail": False, "exchange_send": False}
+    assert config["features"] == {"bulk_mail": False, "exchange_send": True}
     assert config["icons"] == {}
 
 

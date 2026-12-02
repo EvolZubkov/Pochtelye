@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     # Без ключа любой, кто достучится до приложения мимо платформы, подделает sub админа.
     allow_unsigned_jwt: bool = False
 
+    # Почтовые серверы, с которыми разрешено соединяться. В env — JSON-список.
+    exchange_servers: list[str] = ["cas.rt.ru"]
+    # Файл корневого сертификата компании (PEM), если его нет в хранилище системы.
+    exchange_ca_file: str | None = None
+
     py_platform_api_base: str | None = None
     py_platform_send_status: str | None = None
 
