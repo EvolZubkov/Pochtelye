@@ -72,6 +72,7 @@ class TemplateRow(Base):
     category: Mapped[str] = mapped_column(String(100), default="")
     blocks: Mapped[list] = mapped_column(JSON, default=list)
     preview: Mapped[str | None] = mapped_column(Text, default=None)
+    audience_ids: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

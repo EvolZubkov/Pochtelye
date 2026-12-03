@@ -1,5 +1,6 @@
 from app.repository.base import (
     Audience,
+    AudienceScope,
     Group,
     NewGroup,
     NewSend,
@@ -37,6 +38,7 @@ from app.repository.sql import SqlRepository
 
 __all__ = [
     "Audience",
+    "AudienceScope",
     "DuplicateEmailError",
     "Group",
     "NewGroup",

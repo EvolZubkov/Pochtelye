@@ -9,6 +9,8 @@ export interface TemplateSummary {
   category: string;
   scope: TemplateScope;
   preview: string | null;
+  /** Аудитории, которым виден общий шаблон; пусто: всем. */
+  audienceIds: string[];
   ownerSub: string;
   createdAt: string;
   updatedAt: string;
@@ -19,7 +21,8 @@ export interface Template extends TemplateSummary {
   blocks: unknown[];
 }
 
-export type NewTemplate = Pick<Template, 'name' | 'category' | 'scope' | 'blocks' | 'preview'>;
+export type NewTemplate = Pick<Template, 'name' | 'category' | 'scope' | 'blocks' | 'preview'> &
+  Partial<Pick<Template, 'audienceIds'>>;
 
 const PAGE_LIMIT = 200;
 
@@ -32,7 +35,7 @@ export const createTemplate = (input: NewTemplate): Promise<Template> =>
 
 export const updateTemplate = (
   id: string,
-  changes: Partial<Pick<Template, 'name' | 'category'>>,
+  changes: Partial<Pick<Template, 'name' | 'category' | 'audienceIds'>>,
 ): Promise<TemplateSummary> => apiSend<TemplateSummary>('PATCH', urlOf(id), changes);
 
 export const deleteTemplate = (id: string): Promise<{ id: string }> => apiSend('DELETE', urlOf(id));

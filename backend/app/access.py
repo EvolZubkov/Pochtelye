@@ -17,7 +17,7 @@ from fastapi import Depends
 from app.config import Settings
 from app.deps import get_current_user, get_repository, get_settings
 from app.editor_resources import load_editor_profile
-from app.repository import Group, Repository, User
+from app.repository import AudienceScope, Group, Repository, User
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,9 @@ class Access:
     profile: dict[str, Any]
     group: Group | None
     shared_categories: frozenset[str] | None  # None: видны все общие шаблоны
+    audience_id: str | None = None  # аудитория человека (после группы и умолчания)
+    # None: привязка шаблонов к аудитории не ограничивает (управляющие роли)
+    audience_scope: AudienceScope | None = None
 
 
 def resolve_access(user: User, repository: Repository, settings: Settings) -> Access:
@@ -40,7 +43,17 @@ def resolve_access(user: User, repository: Repository, settings: Settings) -> Ac
     if group is not None and group.features:
         profile["features"] = {**(profile.get("features") or {}), **group.features}
 
-    return Access(profile=profile, group=group, shared_categories=_visible_categories(user, group))
+    return Access(
+        profile=profile,
+        group=group,
+        shared_categories=_visible_categories(user, group),
+        audience_id=audience.id if audience is not None else None,
+        audience_scope=_audience_scope(user, audience.id if audience else None),
+    )
+
+
+def _audience_scope(user: User, audience_id: str | None) -> AudienceScope | None:
+    return None if user.role.is_manager else AudienceScope(audience_id)
 
 
 def _visible_categories(user: User, group: Group | None) -> frozenset[str] | None:

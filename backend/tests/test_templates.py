@@ -40,9 +40,9 @@ def test_editor_and_above_create_shared_but_user_does_not(multi_client):
     assert _create(multi_client, ADMIN_SUB, scope="shared").status_code == 201
 
 
-def test_editor_changes_only_own_shared_templates(multi_client):
+def test_editor_cannot_change_shared_for_everyone_unless_author(multi_client):
+    foreign = _create(multi_client, ADMIN_SUB, scope="shared").json()["data"]["id"]
     own = _create(multi_client, EDITOR_SUB, scope="shared").json()["data"]["id"]
-    foreign = _create(multi_client, OTHER_EDITOR_SUB, scope="shared").json()["data"]["id"]
 
     mine = multi_client.patch(f"/api/templates/{own}", json={"name": "x"}, headers=_as(EDITOR_SUB))
     other = multi_client.patch(
@@ -53,6 +53,105 @@ def test_editor_changes_only_own_shared_templates(multi_client):
     assert mine.status_code == 200
     assert other.status_code == 403
     assert removed.status_code == 200
+
+
+def _audience(client, name):
+    body = {"name": name, "profile": {"name": name, "blocks": {"text": {"enabled": True}}}}
+    return client.post(
+        "/api/admin/audiences", json=body, headers=_as(ADMIN_SUB)
+    ).json()["data"]["id"]
+
+
+def _put_in_audience(client, sub, audience_id):
+    users = client.get("/api/admin/users?limit=200", headers=_as(ADMIN_SUB)).json()["data"]
+    user_id = next(u["id"] for u in users if u["sub"] == sub)
+    client.patch(
+        f"/api/admin/users/{user_id}", json={"audienceId": audience_id}, headers=_as(ADMIN_SUB)
+    )
+
+
+def _names(client, sub):
+    return {t["id"] for t in client.get("/api/templates", headers=_as(sub)).json()["data"]}
+
+
+def test_shared_template_is_visible_only_to_its_audiences(multi_client):
+    b2c = _audience(multi_client, "B2C")
+    b2b = _audience(multi_client, "B2B")
+    _put_in_audience(multi_client, EDITOR_SUB, b2c)
+    _put_in_audience(multi_client, OTHER_EDITOR_SUB, b2b)
+    only_b2c = _create(multi_client, ADMIN_SUB, scope="shared", audienceIds=[b2c]).json()["data"]
+    everyone = _create(multi_client, ADMIN_SUB, scope="shared").json()["data"]
+
+    assert {only_b2c["id"], everyone["id"]} <= _names(multi_client, EDITOR_SUB)
+    assert only_b2c["id"] not in _names(multi_client, OTHER_EDITOR_SUB)
+    assert everyone["id"] in _names(multi_client, OTHER_EDITOR_SUB)
+    assert multi_client.get(
+        f"/api/templates/{only_b2c['id']}", headers=_as(OTHER_EDITOR_SUB)
+    ).status_code == 404
+    assert only_b2c["id"] in _names(multi_client, ADMIN_SUB)
+
+
+def test_editor_edits_templates_of_own_audience_only(multi_client):
+    b2c = _audience(multi_client, "B2C")
+    b2b = _audience(multi_client, "B2B")
+    _put_in_audience(multi_client, EDITOR_SUB, b2c)
+    _put_in_audience(multi_client, OTHER_EDITOR_SUB, b2b)
+    theirs = _create(multi_client, ADMIN_SUB, scope="shared", audienceIds=[b2c]).json()["data"]
+
+    own_audience = multi_client.patch(
+        f"/api/templates/{theirs['id']}", json={"name": "x"}, headers=_as(EDITOR_SUB)
+    )
+    other_audience = multi_client.patch(
+        f"/api/templates/{theirs['id']}", json={"name": "x"}, headers=_as(OTHER_EDITOR_SUB)
+    )
+
+    assert own_audience.status_code == 200
+    assert other_audience.status_code == 404  # чужой аудитории шаблон не виден вовсе
+
+
+def test_editor_creates_shared_only_for_own_audience(multi_client):
+    b2c = _audience(multi_client, "B2C")
+    b2b = _audience(multi_client, "B2B")
+    _put_in_audience(multi_client, EDITOR_SUB, b2c)
+
+    default = _create(multi_client, EDITOR_SUB, scope="shared")
+    foreign = _create(multi_client, EDITOR_SUB, scope="shared", audienceIds=[b2b])
+    explicit = _create(multi_client, EDITOR_SUB, scope="shared", audienceIds=[b2c])
+
+    assert default.json()["data"]["audienceIds"] == [b2c]
+    assert foreign.status_code == 403
+    assert foreign.json()["error"]["code"] == "forbidden_audience"
+    assert explicit.status_code == 201
+
+
+def test_editor_cannot_widen_template_to_everyone(multi_client):
+    b2c = _audience(multi_client, "B2C")
+    _put_in_audience(multi_client, EDITOR_SUB, b2c)
+    own = _create(multi_client, EDITOR_SUB, scope="shared").json()["data"]["id"]
+
+    response = multi_client.patch(
+        f"/api/templates/{own}", json={"audienceIds": []}, headers=_as(EDITOR_SUB)
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["audienceIds"] == [b2c]
+
+
+def test_admin_sets_audiences_and_unknown_one_is_404(multi_client):
+    b2c = _audience(multi_client, "B2C")
+    template = _create(multi_client, ADMIN_SUB, scope="shared").json()["data"]["id"]
+
+    changed = multi_client.patch(
+        f"/api/templates/{template}", json={"audienceIds": [b2c]}, headers=_as(ADMIN_SUB)
+    )
+    unknown = multi_client.patch(
+        f"/api/templates/{template}", json={"audienceIds": ["nope"]}, headers=_as(ADMIN_SUB)
+    )
+    personal = _create(multi_client, USER_SUB, audienceIds=[b2c]).json()["data"]
+
+    assert changed.json()["data"]["audienceIds"] == [b2c]
+    assert unknown.status_code == 404
+    assert personal["audienceIds"] == []
 
 
 def test_personal_template_is_hidden_from_others(multi_client):

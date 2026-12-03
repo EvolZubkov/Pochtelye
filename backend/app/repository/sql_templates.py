@@ -4,6 +4,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import defer
 
 from app.repository.base import (
+    AudienceScope,
     NewTemplate,
     Template,
     TemplatePage,
@@ -13,7 +14,7 @@ from app.repository.base import (
 from app.repository.convert import required_utc
 from app.repository.models import TemplateRow, utcnow
 
-_TEMPLATE_EDITABLE = ("name", "category", "blocks", "preview")
+_TEMPLATE_EDITABLE = ("name", "category", "blocks", "preview", "audience_ids")
 
 
 def _summary_fields(row: TemplateRow) -> dict:
@@ -24,6 +25,7 @@ def _summary_fields(row: TemplateRow) -> dict:
         "name": row.name,
         "category": row.category,
         "preview": row.preview,
+        "audience_ids": tuple(row.audience_ids or ()),
         "created_at": required_utc(row.created_at),
         "updated_at": required_utc(row.updated_at),
     }
@@ -52,6 +54,7 @@ class TemplatesMixin:
         limit: int,
         scope: TemplateScope | None = None,
         shared_categories: frozenset[str] | None = None,
+        audience_scope: AudienceScope | None = None,
     ) -> TemplatePage:
         shared = TemplateRow.scope == TemplateScope.SHARED.value
         if shared_categories is not None:
@@ -61,6 +64,10 @@ class TemplatesMixin:
         if scope is not None:
             conditions.append(TemplateRow.scope == scope.value)
         with self._sessions() as session:
+            if audience_scope is not None:
+                return self._page_for_audience(
+                    session, conditions, viewer_sub, audience_scope, page, limit
+                )
             total = session.scalar(select(func.count()).select_from(TemplateRow).where(*conditions))
             rows = session.scalars(
                 select(TemplateRow)
@@ -71,6 +78,31 @@ class TemplatesMixin:
                 .limit(limit)
             ).all()
             return TemplatePage(items=tuple(to_summary(r) for r in rows), total=total or 0)
+
+    def _page_for_audience(
+        self, session, conditions, viewer_sub: str, scope: AudienceScope, page: int, limit: int
+    ) -> TemplatePage:
+        """Привязка к аудитории лежит в JSON: отбираем по id и привязке, страницу берём из них."""
+        keys = session.execute(
+            select(TemplateRow.id, TemplateRow.owner_sub, TemplateRow.audience_ids)
+            .where(*conditions)
+            .order_by(TemplateRow.name, TemplateRow.id)
+        ).all()
+        shown = [
+            key.id
+            for key in keys
+            if key.owner_sub == viewer_sub or scope.sees(tuple(key.audience_ids or ()))
+        ]
+        page_ids = shown[(page - 1) * limit : page * limit]
+        rows = {
+            row.id: row
+            for row in session.scalars(
+                select(TemplateRow)
+                .options(defer(TemplateRow.blocks))
+                .where(TemplateRow.id.in_(page_ids))
+            )
+        }
+        return TemplatePage(items=tuple(to_summary(rows[i]) for i in page_ids), total=len(shown))
 
     def get_template(self, template_id: str) -> Template | None:
         with self._sessions() as session:
@@ -87,6 +119,7 @@ class TemplatesMixin:
                 category=new.category,
                 blocks=list(new.blocks),
                 preview=new.preview,
+                audience_ids=list(new.audience_ids),
             )
             session.add(row)
             session.flush()
@@ -99,7 +132,8 @@ class TemplatesMixin:
                 return None
             for key in _TEMPLATE_EDITABLE:
                 if key in changes:
-                    setattr(row, key, changes[key])
+                    value = changes[key]
+                    setattr(row, key, list(value) if key == "audience_ids" else value)
             row.updated_at = utcnow()
             return to_template(row)
 

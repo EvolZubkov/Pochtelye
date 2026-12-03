@@ -176,6 +176,8 @@ export const ru = {
     copyName: (name: string) => `${name} (копия)`,
     copyScope: 'Кому доступна копия',
     copyScopes: { personal: 'Только мне', shared: 'Всем' },
+    audiences: 'Аудитории шаблона',
+    audiencesHint: 'Если ничего не выбрано, шаблон виден всем аудиториям.',
   },
   dev: {
     loginAs: 'Войти как (dev)',
@@ -331,6 +333,7 @@ export const ru = {
     user_not_found: 'Пользователь не найден.',
     cannot_modify_self: 'Нельзя изменить роль или удалить самого себя.',
     forbidden_role: 'Эту роль вы назначать не можете.',
+    forbidden_audience: 'Шаблон можно отдать только своей аудитории.',
     forbidden_user: 'Этим пользователем вы управлять не можете.',
     default_required: 'Сначала назначьте другую аудиторию основной.',
     audience_is_default: 'Основную аудиторию удалить нельзя.',

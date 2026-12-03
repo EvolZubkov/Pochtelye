@@ -12,6 +12,7 @@ const template = (over: Partial<TemplateSummary>): TemplateSummary => ({
   name: 'Приглашение',
   category: 'HR',
   scope: 'shared',
+  audienceIds: [],
   preview: null,
   ownerSub: 'u',
   createdAt: '2026-01-01T00:00:00Z',
@@ -192,7 +193,7 @@ describe('Templates: actions', () => {
     await userEvent.type(category, 'ДМС');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
 
-    expect(update).toHaveBeenCalledWith('1', { name: 'Новое', category: 'ДМС' });
+    expect(update).toHaveBeenCalledWith('1', { name: 'Новое', category: 'ДМС', audienceIds: [] });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(list).toHaveBeenCalledTimes(2);
   });

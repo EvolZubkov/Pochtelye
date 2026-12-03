@@ -1,4 +1,5 @@
 from app.repository.base import (
+    AudienceScope,
     NewTemplate,
     Template,
     TemplatePage,
@@ -9,7 +10,7 @@ from app.repository.files.base import alive, locked
 from app.repository.files.store import decode_time, encode_time
 from app.repository.models import new_id, utcnow
 
-_TEMPLATE_EDITABLE = ("name", "category", "blocks", "preview")
+_TEMPLATE_EDITABLE = ("name", "category", "blocks", "preview", "audience_ids")
 
 
 def _summary_fields(record: dict) -> dict:
@@ -20,6 +21,7 @@ def _summary_fields(record: dict) -> dict:
         "name": record["name"],
         "category": record["category"],
         "preview": record["preview"],
+        "audience_ids": tuple(record.get("audience_ids") or ()),
         "created_at": decode_time(record["created_at"]),
         "updated_at": decode_time(record["updated_at"]),
     }
@@ -45,14 +47,19 @@ class TemplatesFiles:
         limit: int,
         scope: TemplateScope | None = None,
         shared_categories: frozenset[str] | None = None,
+        audience_scope: AudienceScope | None = None,
     ) -> TemplatePage:
         def visible(record: dict) -> bool:
             if not alive(record) or (scope is not None and record["scope"] != scope.value):
                 return False
             if record["owner_sub"] == viewer_sub:
                 return True
-            return record["scope"] == TemplateScope.SHARED.value and (
-                shared_categories is None or record["category"] in shared_categories
+            if record["scope"] != TemplateScope.SHARED.value:
+                return False
+            if shared_categories is not None and record["category"] not in shared_categories:
+                return False
+            return audience_scope is None or audience_scope.sees(
+                tuple(record.get("audience_ids") or ())
             )
 
         found = sorted(self._templates.find(visible), key=lambda r: (r["name"], r["id"]))
@@ -76,6 +83,7 @@ class TemplatesFiles:
             "category": new.category,
             "blocks": list(new.blocks),
             "preview": new.preview,
+            "audience_ids": list(new.audience_ids),
             "created_at": now,
             "updated_at": now,
             "deleted_at": None,
@@ -88,6 +96,8 @@ class TemplatesFiles:
         if record is None:
             return None
         values = {key: changes[key] for key in _TEMPLATE_EDITABLE if key in changes}
+        if "audience_ids" in values:
+            values["audience_ids"] = list(values["audience_ids"])
         saved = self._templates.save({**record, **values, "updated_at": encode_time(utcnow())})
         return to_template(saved)
 

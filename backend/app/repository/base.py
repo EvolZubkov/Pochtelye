@@ -219,11 +219,13 @@ class TemplateSummary:
     preview: str | None
     created_at: datetime
     updated_at: datetime
+    # Аудитории, которым виден общий шаблон; пусто: всем.
+    audience_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Template(TemplateSummary):
-    blocks: tuple[dict, ...]
+    blocks: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -234,6 +236,17 @@ class NewTemplate:
     category: str
     blocks: tuple[dict, ...]
     preview: str | None = None
+    audience_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AudienceScope:
+    """Чьими глазами смотрят общие шаблоны: видны без привязки и привязанные к этой аудитории."""
+
+    audience_id: str | None
+
+    def sees(self, audience_ids: tuple[str, ...]) -> bool:
+        return not audience_ids or self.audience_id in audience_ids
 
 
 @dataclass(frozen=True)
@@ -250,10 +263,12 @@ class TemplateRepository(Protocol):
         limit: int,
         scope: TemplateScope | None = None,
         shared_categories: frozenset[str] | None = None,
+        audience_scope: AudienceScope | None = None,
     ) -> TemplatePage:
         """Общие шаблоны и личные шаблоны viewer_sub; чужие личные не видны.
 
-        shared_categories ограничивает только общие шаблоны (None: без ограничения).
+        shared_categories и audience_scope ограничивают только общие шаблоны
+        (None: без ограничения).
         """
         ...
 
@@ -262,7 +277,7 @@ class TemplateRepository(Protocol):
     def create_template(self, new: NewTemplate) -> Template: ...
 
     def update_template(self, template_id: str, changes: dict) -> Template | None:
-        """changes: name, category, blocks, preview. Прочие ключи игнорируются."""
+        """changes: name, category, blocks, preview, audience_ids. Прочие ключи игнорируются."""
         ...
 
     def delete_template(self, template_id: str) -> bool:

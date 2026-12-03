@@ -24,6 +24,7 @@ const template = (day: number): TemplateSummary => ({
   category: '',
   scope: 'shared',
   preview: null,
+  audienceIds: [],
   ownerSub: 'u',
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: `2026-01-0${day}T00:00:00Z`,
