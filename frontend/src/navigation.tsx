@@ -18,7 +18,7 @@ import { t } from './i18n';
 
 const ICON_SIZE = 18;
 
-const USER_ROUTES: readonly Route[] = ['home', 'templates', 'editor', 'sends', 'settings'];
+const USER_ROUTES: readonly Route[] = ['home', 'templates', 'sends', 'settings'];
 const ADMIN_ROUTES: readonly Route[] = ['builder', 'all-sends', 'users', 'groups', 'audiences'];
 /** Редакторам нужна вся ширина окна: меню на них свёрнуто до значков. */
 const FULL_WIDTH_ROUTES: readonly Route[] = ['editor', 'builder'];

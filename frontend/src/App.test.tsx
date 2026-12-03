@@ -28,7 +28,7 @@ const signIn = (role: meApi.Me['role'], hash = '') => {
 
 const menuItem = (name: string) => screen.queryByRole('button', { name });
 
-const USER_ITEMS = ['Главная', 'Шаблоны', 'Письма', 'Мои отправки', 'Настройки'];
+const USER_ITEMS = ['Главная', 'Шаблоны', 'Мои отправки', 'Настройки'];
 const ADMIN_ITEMS = ['Конструктор', 'Все отправки', 'Пользователи', 'Группы', 'Аудитории'];
 
 beforeEach(() => {
@@ -109,7 +109,7 @@ describe('App sidebar', () => {
   });
 
   it.each([
-    ['#/sends', 'Мои отправки', 'Отложенные письма пока не обновляются'],
+    ['#/sends', 'Мои отправки', 'Статус отложенных писем сверяется с почтой'],
     ['#/settings', 'Настройки', 'Пароль хранится только на этом компьютере'],
   ])('opens %s with its notice', async (hash, title, mark) => {
     signIn('editor', hash);
@@ -122,7 +122,7 @@ describe('App sidebar', () => {
   });
 
   it('collapses on the editor and can be expanded again', async () => {
-    signIn('editor', '#/editor');
+    signIn('editor', '#/editor?template=t1&type=shared');
 
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: 'Развернуть' }));
@@ -143,12 +143,12 @@ describe('App sidebar', () => {
 
 describe('App editor', () => {
   it('shows the editor iframe on the editor route', async () => {
-    signIn('editor', '#/editor');
+    signIn('editor', '#/editor?template=t1&type=shared');
 
     render(<App />);
 
     const frame = await screen.findByTitle('Редактор писем');
-    expect(frame).toHaveAttribute('src', 'editor/index.html');
+    expect(frame).toHaveAttribute('src', expect.stringContaining('editor/index.html'));
     expect(screen.queryByText(/Вы вошли как/)).not.toBeInTheDocument();
   });
 
@@ -178,7 +178,7 @@ describe('App admin sections', () => {
     ['#/users', 'Пользователи', 'Пользователей не найдено'],
     ['#/admin', 'Пользователи', 'Пользователей не найдено'],
     ['#/audiences', 'Аудитории', 'Аудиторий нет'],
-    ['#/all-sends', 'Все отправки', 'Отложенные письма пока не обновляются'],
+    ['#/all-sends', 'Все отправки', 'Статус отложенных писем сверяется с почтой'],
   ])('opens %s for admins', async (hash, title, content) => {
     signIn('admin', hash);
 
@@ -244,5 +244,25 @@ describe('errorMessage', () => {
   it('falls back to the generic text for unknown codes', () => {
     expect(errorMessage(new ApiError('weird', 'x', 500))).toBe('Что-то пошло не так.');
     expect(errorMessage(new Error('boom'))).toBe('Что-то пошло не так.');
+  });
+});
+
+describe('App editor entry', () => {
+  it('sends the bare editor route to the templates page: templates are chosen only there', async () => {
+    signIn('editor', '#/editor');
+    vi.spyOn(credentialVault, 'load').mockResolvedValue(null);
+
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Шаблоны' })).toBeInTheDocument();
+    expect(window.location.hash).toBe('#/templates');
+  });
+
+  it('opens the editor for the text of a scheduled letter', async () => {
+    signIn('editor', '#/editor?text=job-1');
+
+    render(<App />);
+
+    expect(await screen.findByTitle('Редактор писем')).toHaveAttribute('src', 'editor/index.html?text=job-1');
   });
 });

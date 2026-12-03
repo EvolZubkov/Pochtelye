@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client';
+import type { ScheduledLetter } from '../../api/mail';
 import { fakeSendsApi, sendDetail, sendItem, sendPage } from '../../test/sends';
 import { MySends } from './MySends';
 
@@ -24,7 +25,7 @@ describe('MySends', () => {
   it('says that nothing is sent yet and shows rows with counters', async () => {
     await show();
 
-    expect(screen.getByText('Отложенные письма пока не обновляются')).toBeInTheDocument();
+    expect(screen.getByText('Статус отложенных писем сверяется с почтой')).toBeInTheDocument();
     expect(row()).toHaveTextContent('Запланировано');
     expect(row()).toHaveTextContent('0 из 2');
     expect(screen.getByRole('tab', { name: /Запланированные/ })).toHaveTextContent('(1)');
@@ -153,5 +154,140 @@ describe('MySends', () => {
     render(<MySends api={api} />);
 
     expect(await screen.findByText('Нет связи с сервером.')).toBeInTheDocument();
+  });
+});
+
+const letter = (over: Partial<ScheduledLetter> = {}): ScheduledLetter => ({
+  id: 'item-1',
+  subject: 'Приглашение',
+  to: ['a@rt.ru'],
+  cc: [],
+  bcc: [],
+  sendAt: '2030-01-10T10:00:00.000Z',
+  waiting: true,
+  editable: true,
+  mailbox: 'me@rt.ru',
+  ...over,
+});
+
+describe('MySends with the mailbox', () => {
+  const fakeMail = () => ({
+    refresh: vi.fn().mockResolvedValue({ waiting: 1, sent: 0, canceled: 0, skipped: 0 }),
+    cancel: vi.fn().mockResolvedValue(undefined),
+    details: vi.fn().mockResolvedValue(letter()),
+    update: vi.fn().mockResolvedValue(undefined),
+    editText: vi.fn(),
+  });
+  const showWithMail = async (mail = fakeMail(), api = fakeSendsApi()) => {
+    render(<MySends api={api} mail={mail} />);
+    await screen.findByRole('row', { name: /Приглашение/ });
+    return { mail, api };
+  };
+
+  it('checks scheduled letters against the mailbox once and reloads the list', async () => {
+    const { mail, api } = await showWithMail();
+
+    await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(mail.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not touch the mailbox when no letter is waiting', async () => {
+    const mail = fakeMail();
+    const api = fakeSendsApi(sendPage([sendItem({ kind: 'meeting', status: 'sent' })]));
+
+    render(<MySends api={api} mail={mail} />);
+    await screen.findByRole('row', { name: /Приглашение/ });
+
+    expect(mail.refresh).not.toHaveBeenCalled();
+  });
+
+  it('shows why the check failed and keeps the list', async () => {
+    const mail = fakeMail();
+    mail.refresh.mockRejectedValue(new ApiError('mail_not_configured', '', 0));
+
+    await showWithMail(mail);
+
+    expect(await screen.findByText('Не удалось сверить письма с почтой')).toBeInTheDocument();
+    expect(screen.getByText(/Подключение к почте не настроено/)).toBeInTheDocument();
+    expect(row()).toBeInTheDocument();
+  });
+
+  it('cancels a scheduled letter through the mailbox, not only the record', async () => {
+    const { mail, api } = await showWithMail();
+
+    await click(row(), 'Отменить');
+    await userEvent.click(button('Отменить отправку'));
+
+    await vi.waitFor(() => expect(mail.cancel).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' })));
+    expect(api.cancel).not.toHaveBeenCalled();
+  });
+
+  it('opens one form with the letter as it lies in the mailbox', async () => {
+    const { mail } = await showWithMail();
+
+    await click(row(), 'Изменить');
+
+    expect(await screen.findByLabelText('Тема')).toHaveValue('Приглашение');
+    expect(screen.getByLabelText(/^Кому/)).toHaveValue('a@rt.ru');
+    expect(mail.details).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }));
+    expect(screen.queryByLabelText(/^Получатели/)).not.toBeInTheDocument();
+  });
+
+  it('saves the changed subject, recipients and time in the mailbox', async () => {
+    const { mail } = await showWithMail();
+    await click(row(), 'Изменить');
+    const subject = await screen.findByLabelText('Тема');
+
+    await userEvent.clear(subject);
+    await userEvent.type(subject, 'Новая тема');
+    await userEvent.type(screen.getByLabelText(/^Кому/), '{enter}b@rt.ru');
+    await userEvent.click(button('Сохранить'));
+
+    await vi.waitFor(() => expect(mail.update).toHaveBeenCalledTimes(1));
+    const [job, changes] = mail.update.mock.calls[0];
+    expect(job.id).toBe('s1');
+    expect(changes).toMatchObject({ subject: 'Новая тема', to: ['a@rt.ru', 'b@rt.ru'], cc: [], bcc: [] });
+    expect(changes.sendAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/);
+  });
+
+  it('goes straight to the editor for the text, without another list', async () => {
+    const { mail } = await showWithMail();
+    await click(row(), 'Изменить');
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Изменить текст письма' }));
+
+    expect(mail.editText).toHaveBeenCalledWith(expect.objectContaining({ id: 's1' }));
+  });
+
+  it('explains why the text of a letter without saved blocks cannot be changed', async () => {
+    const mail = fakeMail();
+    mail.details.mockResolvedValue(letter({ editable: false }));
+    await showWithMail(mail);
+
+    await click(row(), 'Изменить');
+
+    expect(await screen.findByText(/Текст этого письма изменить нельзя/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Изменить текст письма' })).not.toBeInTheDocument();
+  });
+
+  it('shows the mailbox error when the letter is gone', async () => {
+    const mail = fakeMail();
+    mail.details.mockRejectedValue(new ApiError('mail_scheduled_gone', '', 409));
+    await showWithMail(mail);
+
+    await click(row(), 'Изменить');
+
+    expect(await screen.findByText(/Письма уже нет в «Исходящих»/)).toBeInTheDocument();
+  });
+
+  it('refuses an invalid address before calling the mailbox', async () => {
+    const { mail } = await showWithMail();
+    await click(row(), 'Изменить');
+    await userEvent.type(await screen.findByLabelText(/^Кому/), '{enter}не адрес');
+
+    await userEvent.click(button('Сохранить'));
+
+    expect(await screen.findByText('Проверьте адреса электронной почты.')).toBeInTheDocument();
+    expect(mail.update).not.toHaveBeenCalled();
   });
 });

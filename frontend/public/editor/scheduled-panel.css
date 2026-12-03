@@ -230,6 +230,8 @@ textarea.sched-input {
   line-height: 16px;
 }
 
+body.sched-editing #btn-send-outlook,
+body.sched-editing #btn-send-meeting,
 body.sched-editing #btn-create-outlook,
 body.sched-editing #btn-create-meeting,
 body.sched-editing #btn-bulk-send {

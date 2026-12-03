@@ -17,7 +17,21 @@ const ScheduledBodyEditor = (() => {
         return node;
     }
 
+    // Панель работает и в конструкторе (AppState), и в редакторе автора (UserAppState).
+    const _isUser = () => typeof UserAppState !== 'undefined';
+
     function _snapshotCanvas() {
+        if (_isUser()) {
+            return {
+                blocks: UserAppState.blocks,
+                template: UserAppState.currentTemplate,
+                templateRef: UserAppState.currentTemplateRef,
+                original: UserAppState.originalBlocks,
+                dirty: UserAppState.isDirty,
+                screen: UserAppState.currentScreen,
+                title: document.getElementById('current-template-name')?.textContent,
+            };
+        }
         return {
             blocks: AppState.blocks,
             blockIdCounter: AppState.blockIdCounter,
@@ -28,8 +42,23 @@ const ScheduledBodyEditor = (() => {
         };
     }
 
-    function _showCanvas({ blocks, blockIdCounter, template, savedSnapshot,
-        undoStack, redoStack }) {
+    function _showUserCanvas(snapshot) {
+        UserAppState.blocks = snapshot.blocks;
+        UserAppState.currentTemplate = snapshot.template;
+        UserAppState.currentTemplateRef = snapshot.templateRef;
+        UserAppState.originalBlocks = snapshot.original;
+        UserAppState.isDirty = snapshot.dirty;
+        UserAppState.selectedBlockId = null;
+        const title = document.getElementById('current-template-name');
+        if (title && snapshot.title !== undefined) title.textContent = snapshot.title;
+        switchScreen(snapshot.screen);
+        updateUserEditorMeta();
+        renderUserCanvas();
+    }
+
+    function _showCanvas(snapshot) {
+        if (_isUser()) return _showUserCanvas(snapshot);
+        const { blocks, blockIdCounter, template, savedSnapshot, undoStack, redoStack } = snapshot;
         // У письма и у прежнего холста своя история Ctrl+Z.
         AppState.undoStack = undoStack;
         AppState.redoStack = redoStack;
@@ -42,6 +71,29 @@ const ScheduledBodyEditor = (() => {
         renderSettings();
         if (typeof initializeBlockInteractions === 'function') initializeBlockInteractions();
         window.updateCanvasContext?.();
+    }
+
+    /** Холст письма: блоки, которыми его заменяет правка. */
+    function _letterCanvas(blocks) {
+        if (_isUser()) {
+            return {
+                blocks,
+                template: null,
+                templateRef: null,
+                original: JSON.parse(JSON.stringify(blocks)),
+                dirty: false,
+                screen: 'editor',
+                title: 'Правка запланированного письма',
+            };
+        }
+        return {
+            blocks,
+            blockIdCounter: TemplatesUI.findMaxBlockId(blocks) + 1,
+            template: null,
+            savedSnapshot: null,
+            undoStack: [],
+            redoStack: [],
+        };
     }
 
     function _buildBar(item, letter, title) {
@@ -90,18 +142,13 @@ const ScheduledBodyEditor = (() => {
             return false;
         }
         const previous = _snapshotCanvas();
-        const blocks = migrateExpertLite(JSON.parse(JSON.stringify(letter.blocks)));
+        const copy = JSON.parse(JSON.stringify(letter.blocks));
+        // Миграция блоков «эксперт-лайт» есть только в конструкторе.
+        const blocks = typeof migrateExpertLite === 'function' ? migrateExpertLite(copy) : copy;
         const view = _buildBar(item, letter, options.title);
         _session = { item, letter, mailbox, previous, options, ...view };
-        _showCanvas({
-            blocks,
-            blockIdCounter: TemplatesUI.findMaxBlockId(blocks) + 1,
-            template: null,
-            savedSnapshot: null,
-            undoStack: [],
-            redoStack: [],
-        });
-        const canvas = document.getElementById('canvas');
+        _showCanvas(_letterCanvas(blocks));
+        const canvas = document.getElementById(_isUser() ? 'user-canvas' : 'canvas');
         canvas.parentNode.insertBefore(view.bar, canvas);
         // Пока идёт правка, кнопки отправки скрыты: иначе уйдёт второе письмо.
         document.body.classList.add('sched-editing');
@@ -109,10 +156,15 @@ const ScheduledBodyEditor = (() => {
     }
 
     function _finish() {
-        const { bar, previous } = _session;
+        const { bar, previous, options } = _session;
         _session = null;
         bar.remove();
         document.body.classList.remove('sched-editing');
+        // Правка открыта «Моими отправками»: после неё редактор закрывается, холст не нужен.
+        if (options.onDone) {
+            options.onDone();
+            return;
+        }
         _showCanvas(previous);
     }
 
@@ -154,12 +206,13 @@ const ScheduledBodyEditor = (() => {
 
     async function save() {
         if (!_session) return;
-        if (!AppState.blocks.length) {
+        const current = _isUser() ? UserAppState.blocks : AppState.blocks;
+        if (!current.length) {
             Toast.warning('Письмо пустое — добавьте блоки или нажмите «Отмена»');
             return;
         }
         const { options } = _session;
-        const other = TemplatesUI.currentTemplate;
+        const other = _isUser() ? UserAppState.currentTemplate : TemplatesUI.currentTemplate;
         if (other && !window.confirm(`Заменить текст письма шаблоном «${other.name}», `
             + 'который открыт на холсте?')) return;
         if (options.confirmText && !window.confirm(options.confirmText)) return;

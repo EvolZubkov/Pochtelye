@@ -128,6 +128,14 @@
         mail_server_not_allowed: 'Этот сервер почты не разрешён.',
         too_many_attempts: 'Слишком много неверных паролей. Подождите 15 минут.',
         mail_failed: 'Не удалось отправить. Повторите позже.',
+        mail_scheduled_gone: 'Письма уже нет в «Исходящих»: оно ушло или удалено в почте.',
+        not_scheduled: 'Письмо уже не ждёт отправки.',
+        send_not_found: 'Отправка не найдена.',
+        mail_too_close: 'До отправки меньше 2 минут: письмо уже не изменить.',
+        mail_replace_failed: 'Не удалось заменить письмо: прежнее осталось без изменений. Обновите список.',
+        mail_replace_unsent: 'Прежнее письмо отменено, а новое отправить не удалось. Оно сохранено в «Черновиках» почты: отправьте его оттуда.',
+        mail_unsupported_attachment: 'В письме есть вложенное письмо или элемент Outlook: измените его в самом Outlook.',
+        source_not_found: 'Блоки этого письма не сохранены: изменить текст нельзя, можно изменить тему, получателей и время.',
     };
 
     async function mailConnection() {
@@ -135,11 +143,15 @@
         return hook ? hook.connection() : null;
     }
 
-    function mailFailure(result) {
+    function mailMessage(result) {
         const code = result.body && result.body.error && result.body.error.code;
+        return MAIL_MESSAGES[code] || errorMessage(result);
+    }
+
+    function mailFailure(result) {
         // Статус 401 редактор v2 понимает как «открыть свои настройки», здесь их нет.
         const status = result.response.status === 401 ? 400 : result.response.status;
-        return failure(MAIL_MESSAGES[code] || errorMessage(result), status);
+        return failure(mailMessage(result), status);
     }
 
     function connectionOf(connection) {
@@ -196,10 +208,13 @@
                     sendAt: d.send_at || null,
                     importance: d.importance || 'normal',
                     readReceipt: Boolean(d.read_receipt),
+                    source: d.source || null,
                 }),
                 data,
                 (sent) => ({
-                    message: data.send_at
+                    message: sent.sourceSaved === false
+                        ? `Письмо запланировано, но исходник не сохранён (${sent.sourceError}): изменить его потом нельзя`
+                        : data.send_at
                         ? 'Письмо запланировано'
                         : sent.copySaved === false
                           ? 'Письмо отправлено (копия в «Отправленных» не сохранена)'
@@ -233,8 +248,109 @@
         },
     };
 
+
+    // --- Панель «Запланированные письма» ------------------------------------------------------
+    // Список читается из «Исходящих» ящика автора, пароль берётся из страницы приложения.
+    function recipients(value) {
+        if (Array.isArray(value)) return value;
+        return String(value || '').split(/[;,\n]/).map((part) => part.trim()).filter(Boolean);
+    }
+
+    function toPanelRow(row) {
+        return {
+            id: row.id,
+            subject: row.subject,
+            to: row.to,
+            cc: row.cc,
+            bcc: row.bcc,
+            send_at: row.sendAt,
+            has_attachments: row.hasAttachments,
+            waiting: row.waiting,
+            schedule_id: row.scheduleId,
+            editable: row.editable,
+            campaign_id: null,
+        };
+    }
+
+    async function panelCall(action, fields, success) {
+        const connection = await mailConnection();
+        if (!connection) return failure(NOT_CONFIGURED, 400);
+        const mailbox = fields.mailbox || null;
+        const result = await v3(
+            `/api/mail/scheduled/${action}`,
+            jsonRequest('POST', { ...fields, mailbox, connection: connectionOf(connection) }),
+        );
+        if (!result.response.ok) return mailFailure(result);
+        return json({ success: true, ...success(result.body.data) });
+    }
+
+    const scheduledHandlers = {
+        // В v3 панель доступна всем авторам: прятать её за Ctrl+Alt+E не нужно.
+        'GET /api/scheduled/state': () => json({ success: true, unlocked: true }),
+        'POST /api/scheduled/state': () => json({ success: true, unlocked: true }),
+
+        'GET /api/scheduled/mailboxes': async () => {
+            const connection = await mailConnection();
+            const boxes = connection ? [connection.email, ...(connection.fromAddresses || [])] : [];
+            return json({ success: true, mailboxes: Array.from(new Set(boxes)) });
+        },
+
+        'GET /api/scheduled/list': (url) =>
+            panelCall('list', { mailbox: url.searchParams.get('from_email') }, (rows) => ({
+                items: rows.map(toPanelRow),
+                campaigns: {},
+            })),
+
+        'POST /api/scheduled/cancel': (url, d) =>
+            panelCall('cancel', { id: d.id, scheduleId: d.schedule_id, mailbox: d.from_email }, () => ({})),
+
+        'POST /api/scheduled/update': (url, d) =>
+            panelCall(
+                'update',
+                {
+                    id: d.id,
+                    scheduleId: d.schedule_id,
+                    mailbox: d.from_email,
+                    subject: d.subject,
+                    to: recipients(d.to),
+                    cc: recipients(d.cc),
+                    bcc: recipients(d.bcc),
+                    sendAt: d.send_at,
+                    utcOffset: Number.isFinite(d.timezone) ? d.timezone : 3,
+                },
+                () => ({}),
+            ),
+
+        'GET /api/scheduled/source': (url) =>
+            panelCall(
+                'source',
+                { scheduleId: url.searchParams.get('schedule_id'), mailbox: url.searchParams.get('from_email') },
+                (source) => ({ letter: source }),
+            ),
+
+        'POST /api/scheduled/body': (url, d) =>
+            panelCall(
+                'body',
+                {
+                    scheduleId: d.schedule_id,
+                    mailbox: d.from_email,
+                    htmlBody: d.html_body,
+                    blocks: d.blocks,
+                    comment: d.comment || '',
+                    review: Boolean(d.review),
+                    attachments: (d.attachments || []).map((a) => ({
+                        name: a.name,
+                        content: a.content,
+                        mimeType: a.mime_type || 'application/octet-stream',
+                    })),
+                },
+                () => ({}),
+            ),
+    };
+
     const handlers = {
         ...mailHandlers,
+        ...scheduledHandlers,
         'GET /api/templates/list': async () => {
             const all = (await listAll()).map(toLegacy);
             return json({
@@ -373,12 +489,50 @@
     // Открытие шаблона по адресу editor/index.html?template=<id>&type=shared|personal.
     // initUserApp вызывает checkAndRestoreDraft последним шагом запуска: оборачиваем его,
     // чтобы открыть шаблон, когда редактор уже готов. Восстановленный черновик не затираем.
+    // Правка текста отложенного письма: блоки берутся из исходника в ящике автора,
+    // а после сохранения или отмены автор возвращается в «Мои отправки».
+    function backToSends() {
+        window.parent.location.hash = '#/sends';
+    }
+
+    async function openScheduledText(jobId) {
+        const connection = await mailConnection();
+        if (!connection) {
+            Toast.error(NOT_CONFIGURED);
+            return backToSends();
+        }
+        const credentials = { connection: connectionOf(connection) };
+        const path = `/api/mail/sends/${encodeURIComponent(jobId)}`;
+        const row = await v3(`${path}/scheduled`, jsonRequest('POST', credentials));
+        if (!row.response.ok) {
+            Toast.error(mailMessage(row));
+            return backToSends();
+        }
+        const letter = row.body.data;
+        const source = await v3(
+            '/api/mail/scheduled/source',
+            jsonRequest('POST', { ...credentials, scheduleId: jobId, mailbox: letter.mailbox }),
+        );
+        if (!source.response.ok) {
+            Toast.error(mailMessage(source));
+            return backToSends();
+        }
+        const item = { subject: letter.subject, send_at: letter.sendAt, schedule_id: jobId };
+        return ScheduledBodyEditor.start(item, source.body.data, letter.mailbox, { onDone: backToSends });
+    }
+
     function openRequestedTemplate() {
         const params = new URLSearchParams(window.location.search);
         const id = params.get('template');
         const previewId = params.get('preview');
+        const textId = params.get('text');
         const restoreDraft = window.checkAndRestoreDraft;
-        if ((!id && !previewId) || typeof restoreDraft !== 'function') return;
+        if ((!id && !previewId && !textId) || typeof restoreDraft !== 'function') return;
+        if (textId) {
+            // Из «Моих отправок»: правка текста отложенного письма, без стартового экрана.
+            window.checkAndRestoreDraft = () => openScheduledText(textId);
+            return;
+        }
         const type = params.get('type') === 'personal' ? 'personal' : 'shared';
         if (previewId) {
             showPreviewOnly();
@@ -392,8 +546,24 @@
         };
     }
 
+    // Стартовый экран редактора v2 — вторая галерея шаблонов. В v3 шаблон выбирают на странице
+    // «Шаблоны», поэтому возврат «к шаблонам» ведёт туда.
+    function useTemplatesPage() {
+        const original = window.switchScreen;
+        if (typeof original !== 'function') return;
+        window.switchScreen = function (screen) {
+            if (screen === 'start' && window.parent !== window) {
+                window.parent.location.hash = '#/templates';
+                return undefined;
+            }
+            return original(screen);
+        };
+    }
+
     // Этот обработчик добавлен раньше, чем в userApp.js, поэтому выполнится до запуска.
     document.addEventListener('DOMContentLoaded', openRequestedTemplate);
+    // После загрузки: пока редактор запускается, он сам показывает стартовый экран.
+    if (typeof window.addEventListener === 'function') window.addEventListener('load', useTemplatesPage);
 
     window.fetch = async function (input, init) {
         const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

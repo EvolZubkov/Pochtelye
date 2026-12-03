@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import type { Me } from '../api/me';
 import type { TemplateSummary } from '../api/templates';
@@ -27,10 +28,27 @@ type PageContext = Pick<WorkspaceProps, 'user' | 'onNavigate'> & {
   onOpen: (template: TemplateSummary) => void;
 };
 
+/** Редактор открывается с текстом отложенного письма (bridge.js читает параметр text). */
+const textParams = (id: string) => new URLSearchParams({ text: id }).toString();
+
+/** Редактор открывается для шаблона или письма; шаблоны выбираются только в «Шаблонах». */
+const EDITOR_TARGETS = ['template', 'text'];
+const hasEditorTarget = (params: string) => {
+  const search = new URLSearchParams(params);
+  return EDITOR_TARGETS.some((key) => search.has(key));
+};
+
+function Redirect({ onNavigate }: Pick<WorkspaceProps, 'onNavigate'>) {
+  useEffect(() => onNavigate('templates'), [onNavigate]);
+  return null;
+}
+
 const PAGES: Record<PageRoute, (context: PageContext) => ReactNode> = {
   home: (context) => <Home {...context} />,
   templates: ({ user, onOpen }) => <Templates user={user} onOpen={onOpen} />,
-  sends: () => <MySends />,
+  sends: ({ user, onNavigate }) => (
+    <MySends userId={user.id} onEditText={({ id }) => onNavigate('editor', textParams(id))} />
+  ),
   settings: ({ user }) => <Settings user={user} />,
   'all-sends': () => <AllSends />,
   users: () => <UsersPanel />,
@@ -40,6 +58,7 @@ const PAGES: Record<PageRoute, (context: PageContext) => ReactNode> = {
 
 /** Содержимое выбранного раздела. Редакторы занимают всю область без заголовка. */
 export function Workspace({ user, route, params, onNavigate }: WorkspaceProps) {
+  if (route === 'editor' && !hasEditorTarget(params)) return <Redirect onNavigate={onNavigate} />;
   if (route === 'editor' || route === 'builder') {
     return <EditorFrame key={`${route}?${params}`} mode={route} params={params} userId={user.id} />;
   }
