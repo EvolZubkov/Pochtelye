@@ -151,3 +151,8 @@ html[data-theme="light"] .btn-meeting:hover {
     background: var(--bg-hover);
     border-color: var(--border-hover);
 }
+
+/* В конструкторе строка сетки под меню исчезла вместе с меню: шапка и рабочая область занимают свои строки. */
+body.admin-mode-page .admin-shell {
+    grid-template-rows: 56px minmax(0, 1fr);
+}
