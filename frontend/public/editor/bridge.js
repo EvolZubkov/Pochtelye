@@ -396,12 +396,13 @@
         },
 
         'POST /api/templates/save': async (url, data) => {
+            const preview = data.preview || (await makeThumbnail(data.blocks));
             const payload = {
                 name: (data.name || '').trim(),
                 category: data.category || '',
                 scope: data.type === 'shared' ? 'shared' : 'personal',
                 blocks: data.blocks || [],
-                preview: data.preview || null,
+                preview,
             };
             const result = await v3('/api/templates', jsonRequest('POST', payload));
             if (!result.response.ok) return failure(errorMessage(result), result.response.status);
@@ -410,7 +411,8 @@
 
         'PUT /api/templates/update': async (url, data) => {
             const changes = { blocks: data.blocks };
-            if (data.preview) changes.preview = data.preview;
+            const preview = data.preview || (await makeThumbnail(data.blocks));
+            if (preview) changes.preview = preview;
             return patchTemplate(data.id, changes);
         },
 
@@ -545,13 +547,47 @@
         return ScheduledBodyEditor.start(item, source.body.data, letter.mailbox, { onDone: backToSends });
     }
 
+    // Согласование: письмо открывается с панелью замечаний. Черновик не восстанавливаем,
+    // иначе вместо проверяемого письма показался бы свой.
+    function backToApprovals() {
+        window.parent.location.hash = '#/approvals';
+    }
+
+    async function openApproval(approvalId, focus) {
+        const found = await v3(`/api/approvals/${encodeURIComponent(approvalId)}`);
+        const me = await v3('/api/me');
+        if (!found.response.ok || !me.response.ok) {
+            Toast.error(errorMessage(found));
+            return backToApprovals();
+        }
+        const approval = found.body.data;
+        await window.openTemplate(approval.templateId, 'personal');
+        const reviewer = approval.status === 'pending' && approval.approverId === me.body.data.id;
+        window.ApprovalPanel.start(approval, reviewer, backToApprovals, {
+            author: approval.requesterId === me.body.data.id,
+            focus,
+        });
+        return undefined;
+    }
+
     function openRequestedTemplate() {
         const params = new URLSearchParams(window.location.search);
         const id = params.get('template');
         const previewId = params.get('preview');
         const textId = params.get('text');
+        const approvalId = params.get('approval');
+        const thumbnailId = params.get('thumbnail');
         const restoreDraft = window.checkAndRestoreDraft;
-        if ((!id && !previewId && !textId) || typeof restoreDraft !== 'function') return;
+        if ((!id && !previewId && !textId && !approvalId && !thumbnailId) || typeof restoreDraft !== 'function') return;
+        if (thumbnailId) {
+            window.checkAndRestoreDraft = () => backfillThumbnail(thumbnailId);
+            return;
+        }
+        if (approvalId) {
+            const note = params.get('note');
+            window.checkAndRestoreDraft = () => openApproval(approvalId, note === null ? null : Number(note));
+            return;
+        }
         if (textId) {
             // Из «Моих отправок»: правка текста отложенного письма, без стартового экрана.
             window.checkAndRestoreDraft = () => openScheduledText(textId);
@@ -584,10 +620,108 @@
         };
     }
 
+    // Миниатюра шаблона. Редактор писем v2 её при сохранении не делает (это делал его стартовый
+    // экран, которого здесь нет), поэтому рисуем сами: письмо в скрытой рамке и снимок верха.
+    const THUMB = { width: 300, height: 400, email: 600, capture: 800 };
+
+    async function emailHtmlOf(blocks) {
+        const original = AppState.blocks;
+        try {
+            AppState.blocks = JSON.parse(JSON.stringify(blocks));
+            return await generateEmailHTML({ previewTheme: 'light' });
+        } finally {
+            AppState.blocks = original;
+        }
+    }
+
+    async function makeThumbnail(blocks) {
+        if (!blocks?.length || typeof html2canvas !== 'function' || typeof generateEmailHTML !== 'function') {
+            return null;
+        }
+        const frame = document.createElement('iframe');
+        frame.style.cssText = `position:fixed;left:-9999px;top:0;width:${THUMB.email}px;height:${THUMB.capture}px;border:0`;
+        try {
+            const html = await emailHtmlOf(blocks);
+            document.body.appendChild(frame);
+            await new Promise((resolve) => {
+                frame.onload = resolve;
+                frame.contentDocument.open();
+                frame.contentDocument.write(html);
+                frame.contentDocument.close();
+                setTimeout(resolve, 3000);
+            });
+            const shot = await html2canvas(frame.contentDocument.body, {
+                backgroundColor: '#ffffff',
+                scale: THUMB.width / THUMB.email,
+                width: THUMB.email,
+                height: THUMB.capture,
+                windowWidth: THUMB.email,
+                windowHeight: THUMB.capture,
+                useCORS: true,
+            });
+            const canvas = document.createElement('canvas');
+            canvas.width = THUMB.width;
+            canvas.height = THUMB.height;
+            canvas.getContext('2d').drawImage(shot, 0, 0);
+            return canvas.toDataURL('image/png');
+        } catch (error) {
+            console.warn('[bridge] миниатюра не получилась', error);
+            return null;
+        } finally {
+            frame.remove();
+        }
+    }
+
+    // editor/index.html?thumbnail=<id>: дорисовать миниатюру шаблону, у которого её нет
+    // (страница «Шаблоны» открывает это в скрытой рамке).
+    async function backfillThumbnail(id) {
+        const path = `/api/templates/${encodeURIComponent(id)}`;
+        const found = await v3(path);
+        const preview = found.response.ok ? await makeThumbnail(found.body.data.blocks) : null;
+        const saved = preview ? await v3(path, jsonRequest('PATCH', { preview })) : null;
+        window.parent.postMessage(
+            { type: 'pochtelye-thumbnail', id, saved: Boolean(saved?.response.ok) },
+            window.location.origin,
+        );
+    }
+
+    // «На согласование»: копия письма уходит редактору аудитории; окно запроса рисует приложение.
+    // Кнопка есть, только если функция включена для группы (иначе сервер отвечает отказом).
+    async function addApprovalButton() {
+        const anchor = document.getElementById('btn-send-meeting');
+        if (!anchor || window.parent === window) return;
+        const { response } = await v3('/api/approvals/approvers');
+        if (!response.ok) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = 'btn-approval';
+        button.className = 'btn-editor btn-meeting';
+        button.textContent = 'На согласование';
+        button.addEventListener('click', () => {
+            if (!UserAppState.blocks.length) {
+                Toast.warning('Письмо пустое: добавьте блоки или откройте шаблон');
+                return;
+            }
+            const ref = UserAppState.currentTemplateRef;
+            const blocks = UserAppState.blocks;
+            makeThumbnail(blocks).then((preview) => window.parent.pochtelyeApproval?.({
+                preview,
+                templateId: ref && ref.type === 'personal' ? ref.id : null,
+                name: document.getElementById('current-template-name')?.textContent.trim() || 'Новое письмо',
+                category: UserAppState.currentTemplate?.category || '',
+                blocks,
+            }));
+        });
+        anchor.after(button);
+    }
+
     // Этот обработчик добавлен раньше, чем в userApp.js, поэтому выполнится до запуска.
     document.addEventListener('DOMContentLoaded', openRequestedTemplate);
     // После загрузки: пока редактор запускается, он сам показывает стартовый экран.
-    if (typeof window.addEventListener === 'function') window.addEventListener('load', useTemplatesPage);
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('load', useTemplatesPage);
+        window.addEventListener('load', () => addApprovalButton().catch((error) => console.error(error)));
+    }
 
     window.fetch = async function (input, init) {
         const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

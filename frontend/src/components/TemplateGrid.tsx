@@ -70,7 +70,7 @@ export function TemplateGrid({ items, onOpen, actions }: TemplateGridProps) {
             </Stack>
           </CardBody>
           <CardFooter>
-            <Stack gap={2}>
+            <div className="template-actions">
               <Button
                 size="s"
                 aria-label={`${t.templates.open}: ${template.name}`}
@@ -78,7 +78,7 @@ export function TemplateGrid({ items, onOpen, actions }: TemplateGridProps) {
               >
                 {t.templates.open}
               </Button>
-              <Cluster gap={1}>
+              <div className="template-actions-icons">
                 {actionsFor(template).map((action) => {
                   const Icon = ICONS[action];
                   return (
@@ -92,8 +92,8 @@ export function TemplateGrid({ items, onOpen, actions }: TemplateGridProps) {
                     />
                   );
                 })}
-              </Cluster>
-            </Stack>
+              </div>
+            </div>
           </CardFooter>
         </Card>
       ))}

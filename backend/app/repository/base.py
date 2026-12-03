@@ -5,6 +5,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
+from app.repository.approvals_base import ApprovalRepository
 from app.repository.sends_base import SendJobRepository
 
 
@@ -354,6 +355,7 @@ class Repository(
     TemplateRepository,
     SendLogRepository,
     SendJobRepository,
+    ApprovalRepository,
     Protocol,
 ):
     """Полное хранилище приложения."""

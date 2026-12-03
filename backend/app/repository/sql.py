@@ -4,6 +4,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.repository.models import Base
+from app.repository.sql_approvals import ApprovalsMixin
 from app.repository.sql_audiences import AudiencesMixin
 from app.repository.sql_groups import GroupsMixin
 from app.repository.sql_sendlog import SendLogMixin
@@ -25,7 +26,8 @@ def make_engine(database_url: str) -> Engine:
 
 
 class SqlRepository(
-    UsersMixin, AudiencesMixin, GroupsMixin, TemplatesMixin, SendLogMixin, SendJobsMixin
+    UsersMixin, AudiencesMixin, GroupsMixin, TemplatesMixin, SendLogMixin, SendJobsMixin,
+    ApprovalsMixin,
 ):
     def __init__(self, engine: Engine) -> None:
         self._sessions = sessionmaker(engine, expire_on_commit=False)

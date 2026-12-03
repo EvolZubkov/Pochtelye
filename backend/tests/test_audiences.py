@@ -156,4 +156,4 @@ def test_editor_config_features_come_from_audience_profile(multi_client, reposit
 
     config = multi_client.get("/api/editor/config", headers=_as(EDITOR_SUB)).json()["data"]
 
-    assert config["features"] == {"bulk_mail": True, "exchange_send": True}
+    assert config["features"] == {"bulk_mail": True, "exchange_send": True, "approval": False}

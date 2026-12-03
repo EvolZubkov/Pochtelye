@@ -1,5 +1,6 @@
 import type { SidebarGroup } from '@universityrt/ui-kit';
 import {
+  CheckCheck,
   FileText,
   Hammer,
   House,
@@ -19,7 +20,7 @@ import { t } from './i18n';
 
 const ICON_SIZE = 18;
 
-const USER_ROUTES: readonly Route[] = ['home', 'templates', 'sends', 'settings'];
+const USER_ROUTES: readonly Route[] = ['home', 'templates', 'sends', 'approvals', 'settings'];
 const ADMIN_ROUTES: readonly Route[] = ['builder', 'all-sends', 'users', 'groups', 'audiences'];
 /** Редакторам нужна вся ширина окна: меню на них свёрнуто до значков. */
 const FULL_WIDTH_ROUTES: readonly Route[] = ['editor', 'builder'];
@@ -29,6 +30,7 @@ const ICONS: Record<Route, LucideIcon> = {
   templates: FileText,
   editor: Mail,
   sends: Send,
+  approvals: CheckCheck,
   settings: Settings,
   builder: Hammer,
   'all-sends': ListChecks,
@@ -37,19 +39,26 @@ const ICONS: Record<Route, LucideIcon> = {
   audiences: Tags,
 };
 
-function items(routes: readonly Route[]): SidebarGroup['items'] {
+type Badges = Partial<Record<Route, number>>;
+
+function items(routes: readonly Route[], badges: Badges = {}): SidebarGroup['items'] {
   return routes.map((route) => {
     const Icon = ICONS[route];
-    return { id: route, label: t.nav.items[route], icon: <Icon size={ICON_SIZE} aria-hidden /> };
+    return {
+      id: route,
+      label: t.nav.items[route],
+      icon: <Icon size={ICON_SIZE} aria-hidden />,
+      badge: badges[route] || undefined,
+    };
   });
 }
 
 /** Разделы администратора скрыты от остальных; настоящее право на них проверяет API. */
-export function menuFor(role: Me['role']): SidebarGroup[] {
+export function menuFor(role: Me['role'], badges: Badges = {}): SidebarGroup[] {
   if (!isManager(role)) {
-    return [{ items: items(canBuild(role) ? [...USER_ROUTES, 'builder'] : USER_ROUTES) }];
+    return [{ items: items(canBuild(role) ? [...USER_ROUTES, 'builder'] : USER_ROUTES, badges) }];
   }
-  const user: SidebarGroup = { items: items(USER_ROUTES) };
+  const user: SidebarGroup = { items: items(USER_ROUTES, badges) };
   return [user, { title: t.nav.adminGroup, items: items(ADMIN_ROUTES) }];
 }
 

@@ -20,6 +20,7 @@ from app.repository import Repository
 from app.repository.factory import build_repository
 from app.routes import router
 from app.routes_admin import router as admin_router
+from app.routes_approvals import router as approvals_router
 from app.routes_dev import router as dev_router
 from app.routes_editor import router as editor_router
 from app.routes_mail import router as mail_router
@@ -103,6 +104,7 @@ def create_app(
     app.include_router(mail_scheduled_router)
     app.include_router(sends_router)
     app.include_router(admin_sends_router)
+    app.include_router(approvals_router)
     if settings.is_dev:
         app.include_router(dev_router)
     _mount_resources(app, settings.resources_dir)

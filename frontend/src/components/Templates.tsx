@@ -23,6 +23,7 @@ import { TemplateGrid } from './TemplateGrid';
 import type { TemplateAction } from './TemplateGrid';
 import { canBuild, isManager } from '../api/me';
 import { TemplatePreviewModal } from './TemplatePreviewModal';
+import { ThumbnailBackfill } from './ThumbnailBackfill';
 
 interface TemplatesProps {
   user: TemplateUser;
@@ -104,6 +105,13 @@ export function Templates({ user, onOpen }: TemplatesProps) {
           }}
         />
       )}
+
+      <ThumbnailBackfill
+        ids={items
+          .filter((item) => !item.preview && canChangeTemplate(user, item))
+          .map((item) => item.id)}
+        onSaved={reload}
+      />
 
       {dialog?.action === 'preview' && (
         <TemplatePreviewModal template={dialog.template} onClose={close} onOpen={onOpen} />

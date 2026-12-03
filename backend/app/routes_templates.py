@@ -118,9 +118,13 @@ def _load_readable(
     repository: Repository, user: User, access: Access, template_id: str
 ) -> Template:
     template = repository.get_template(template_id)
-    if template is None or not permissions.can_read_template(
+    if template is None:
+        raise permissions.not_found()
+    readable = permissions.can_read_template(
         user, template, access.shared_categories, access.audience_scope
-    ):
+    )
+    # Согласующему чужой личный шаблон открыт, пока его запрос ждёт решения.
+    if not readable and not repository.has_pending_approval(template_id, user.id):
         raise permissions.not_found()
     return template
 
@@ -187,8 +191,13 @@ def update_template(
     repository: Repository = Depends(get_repository),
 ) -> dict:
     existing = _load_readable(repository, user, access, template_id)
-    permissions.require(permissions.can_modify_template(user, existing, access.audience_id))
+    allowed = permissions.can_modify_template(user, existing, access.audience_id)
+    approving = not allowed and repository.has_pending_approval(template_id, user.id)
+    permissions.require(allowed or approving)
     changes = body.model_dump(exclude_unset=True)
+    if approving:
+        # Согласующий правит само письмо, а не название и привязку чужого шаблона.
+        changes = {k: v for k, v in changes.items() if k in ("blocks", "preview")}
     if changes.get("audience_ids") is None:
         changes.pop("audience_ids", None)
     elif existing.scope == TemplateScope.SHARED:

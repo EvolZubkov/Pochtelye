@@ -93,6 +93,23 @@ class SendLogRow(Base):
     template_id: Mapped[str | None] = mapped_column(String(36), default=None)
 
 
+class ApprovalRow(Base):
+    __tablename__ = "approvals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    template_id: Mapped[str] = mapped_column(String(36), index=True)
+    template_name: Mapped[str] = mapped_column(String(200))
+    requester_id: Mapped[str] = mapped_column(String(36), index=True)
+    approver_id: Mapped[str] = mapped_column(String(36), index=True)
+    message: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16))
+    comment: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
 class SendJobRow(Base):
     __tablename__ = "send_jobs"
 

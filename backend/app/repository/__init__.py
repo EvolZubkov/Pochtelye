@@ -1,3 +1,10 @@
+from app.repository.approvals_base import (
+    Approval,
+    ApprovalBox,
+    ApprovalCounts,
+    ApprovalStatus,
+    NewApproval,
+)
 from app.repository.base import (
     Audience,
     AudienceScope,
@@ -37,6 +44,11 @@ from app.repository.sends_base import (
 from app.repository.sql import SqlRepository
 
 __all__ = [
+    "Approval",
+    "ApprovalBox",
+    "ApprovalCounts",
+    "ApprovalStatus",
+    "NewApproval",
     "Audience",
     "AudienceScope",
     "DuplicateEmailError",

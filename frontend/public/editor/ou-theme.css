@@ -156,3 +156,125 @@ html[data-theme="light"] .btn-meeting:hover {
 body.admin-mode-page .admin-shell {
     grid-template-rows: 56px minmax(0, 1fr);
 }
+
+/* Во время правки отложенного письма согласование не предлагается. */
+body.sched-editing #btn-approval {
+    display: none !important;
+}
+
+/* ---------- Согласование: панель замечаний справа от письма ---------- */
+body.approval-open { padding-right: 340px; }
+.approval-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 340px;
+    box-sizing: border-box;
+    z-index: 900;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-primary, #ffffff);
+    border-left: 1px solid var(--border-secondary, #e5e5ea);
+    color: var(--text-primary, #101828);
+}
+.approval-body,
+.approval-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+}
+.approval-body { flex: 1; min-height: 0; overflow-y: auto; }
+.approval-footer { flex: none; border-top: 1px solid var(--border-secondary, #e5e5ea); }
+/* В колонке flex дети иначе сжимаются и наезжают друг на друга. */
+.approval-body > *,
+.approval-footer > * { flex-shrink: 0; }
+.approval-panel h3, .approval-panel h4, .approval-panel p { margin: 0; }
+.approval-panel h3 { font-size: 18px; }
+.approval-panel h4 { font-size: 14px; margin-top: 6px; }
+.approval-back,
+.approval-remove {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 13px;
+    color: var(--text-secondary, #667085);
+    cursor: pointer;
+}
+.approval-remove:hover, .approval-back:hover { color: var(--accent-primary, #7700ff); }
+.approval-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.approval-form { display: flex; flex-direction: column; gap: 8px; }
+.approval-panel .approval-input--short { min-height: 40px !important; }
+.approval-panel .approval-btn--quiet {
+    padding: 2px;
+    border: 0;
+    background: none;
+    font-size: 13px;
+    color: var(--text-secondary, #667085);
+    text-decoration: underline;
+}
+.approval-muted { color: var(--text-secondary, #667085); font-size: 13px; }
+.approval-text { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-list { display: flex; flex-direction: column; gap: 8px; }
+.approval-note {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border: 1px solid var(--border-secondary, #e5e5ea);
+    border-radius: 8px;
+}
+.approval-place {
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--accent-primary, #7700ff);
+    cursor: pointer;
+}
+.approval-target { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.approval-input {
+    width: 100%;
+    min-height: 64px !important;
+    height: auto !important;
+    box-sizing: border-box;
+    font-size: 14px;
+    line-height: 1.4;
+    padding: 8px 10px;
+    border: 1px solid var(--border-secondary, #d0d5dd);
+    border-radius: 8px;
+    background: var(--bg-primary, #ffffff);
+    color: inherit;
+    resize: vertical;
+}
+.approval-btn {
+    padding: 9px 14px;
+    font-size: 14px;
+    border: 1px solid var(--border-secondary, #d0d5dd);
+    border-radius: 8px;
+    background: var(--bg-primary, #ffffff);
+    color: inherit;
+    cursor: pointer;
+}
+.approval-btn--primary {
+    background: var(--accent-primary, #7700ff);
+    border-color: var(--accent-primary, #7700ff);
+    color: #ffffff;
+}
+.approval-btn:disabled { opacity: 0.5; cursor: default; }
+#user-canvas .approval-noted { outline: 2px dashed #f79009; outline-offset: -2px; }
+#user-canvas .approval-selected { outline: 2px solid var(--accent-primary, #7700ff); outline-offset: -2px; }
+#user-canvas .approval-flash { outline: 4px solid #f79009; outline-offset: -4px; }
+/* Пока идёт проверка, чужое письмо не отправляют и не сохраняют себе. */
+body.approval-review #btn-send-outlook,
+body.approval-review #btn-send-meeting,
+body.approval-review #btn-bulk-send,
+body.approval-review #btn-save-personal,
+body.approval-open #btn-approval,
+body.approval-review #btn-back {
+    display: none !important;
+}

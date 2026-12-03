@@ -1,10 +1,10 @@
-import { Select } from "@universityrt/ui-kit";
-import { loginAs } from "../api/dev";
-import type { DevState } from "../api/dev";
-import type { Role } from "../api/me";
-import { t } from "../i18n";
+import { Select } from '@universityrt/ui-kit';
+import { loginAs } from '../api/dev';
+import type { DevState } from '../api/dev';
+import type { Role } from '../api/me';
+import { t } from '../i18n';
 
-const SELF = "self";
+const SELF = 'self';
 
 interface DevRoleSwitcherProps {
   state: DevState;

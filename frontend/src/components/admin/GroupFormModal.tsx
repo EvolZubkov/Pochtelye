@@ -5,7 +5,7 @@ import { createGroup, updateGroup } from '../../api/admin';
 import type { Audience, Group } from '../../api/admin';
 import { errorMessage, t } from '../../i18n';
 
-const FEATURES = ['bulk_mail', 'exchange_send'] as const;
+const FEATURES = ['bulk_mail', 'exchange_send', 'approval'] as const;
 
 type FeatureChoice = 'inherit' | 'on' | 'off';
 

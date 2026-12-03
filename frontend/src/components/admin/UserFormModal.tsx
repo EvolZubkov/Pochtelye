@@ -1,20 +1,15 @@
-import { Banner, Button, Input, Modal, Select } from "@universityrt/ui-kit";
-import { useState } from "react";
-import type { FormEvent } from "react";
-import { createUser, updateUser } from "../../api/admin";
-import type {
-  AdminUser,
-  Audience,
-  Group,
-  UserWithInvite,
-} from "../../api/admin";
-import { assignableRoles } from "../../api/me";
-import type { Role } from "../../api/me";
-import { errorMessage, t } from "../../i18n";
+import { Banner, Button, Input, Modal, Select } from '@universityrt/ui-kit';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { createUser, updateUser } from '../../api/admin';
+import type { AdminUser, Audience, Group, UserWithInvite } from '../../api/admin';
+import { assignableRoles } from '../../api/me';
+import type { Role } from '../../api/me';
+import { errorMessage, t } from '../../i18n';
 
-const DEFAULT_ROLE: Role = "user";
-const NO_AUDIENCE = "";
-const NO_GROUP = "";
+const DEFAULT_ROLE: Role = 'user';
+const NO_AUDIENCE = '';
+const NO_GROUP = '';
 
 interface UserFormModalProps {
   /** Пользователь для правки; без него форма создаёт нового. */
@@ -37,12 +32,9 @@ export function UserFormModal({
 }: UserFormModalProps) {
   const assignable = assignableRoles(actorRole);
   // Роль правимого человека остаётся в списке, даже если назначить её самому нельзя.
-  const roles =
-    user && !assignable.includes(user.role)
-      ? [user.role, ...assignable]
-      : assignable;
-  const [email, setEmail] = useState(user?.email ?? "");
-  const [displayName, setDisplayName] = useState(user?.displayName ?? "");
+  const roles = user && !assignable.includes(user.role) ? [user.role, ...assignable] : assignable;
+  const [email, setEmail] = useState(user?.email ?? '');
+  const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [role, setRole] = useState<Role>(user?.role ?? DEFAULT_ROLE);
   const [audienceId, setAudienceId] = useState(user?.audienceId ?? NO_AUDIENCE);
   const [groupId, setGroupId] = useState(user?.groupId ?? NO_GROUP);
@@ -87,8 +79,7 @@ export function UserFormModal({
     if (group) setAudienceId(group.audienceId);
   };
 
-  const audienceLabel = (id: string) =>
-    audiences.find((a) => a.id === id)?.name ?? t.common.none;
+  const audienceLabel = (id: string) => audiences.find((a) => a.id === id)?.name ?? t.common.none;
   const groupOptions = [
     { value: NO_GROUP, label: t.admin.users.noGroup },
     ...groups.map((group) => ({
@@ -101,9 +92,7 @@ export function UserFormModal({
     <Modal
       open
       size="m"
-      title={
-        user ? t.admin.users.form.editTitle : t.admin.users.form.createTitle
-      }
+      title={user ? t.admin.users.form.editTitle : t.admin.users.form.createTitle}
       onClose={onClose}
     >
       <form onSubmit={submit}>
@@ -144,15 +133,10 @@ export function UserFormModal({
           fullWidth
         />
         {error !== null && <Banner tone="error" title={errorMessage(error)} />}
-        <Button
-          variant="secondary"
-          type="button"
-          onClick={onClose}
-          disabled={pending}
-        >
+        <Button variant="secondary" type="button" onClick={onClose} disabled={pending}>
           {t.common.cancel}
         </Button>
-        <Button type="submit" loading={pending} disabled={email.trim() === ""}>
+        <Button type="submit" loading={pending} disabled={email.trim() === ''}>
           {t.common.save}
         </Button>
       </form>

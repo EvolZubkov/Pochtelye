@@ -5,6 +5,7 @@ const ROUTES = [
   'templates',
   'editor',
   'sends',
+  'approvals',
   'settings',
   'builder',
   'all-sends',

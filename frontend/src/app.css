@@ -32,3 +32,56 @@ body {
 .template-card {
   overflow-wrap: anywhere;
 }
+
+/* Карточки шаблонов одной высоты: кнопки во всех карточках ряда стоят на одной линии. */
+.template-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.template-card > :nth-child(2) {
+  flex: 1;
+}
+.template-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.template-actions > button {
+  width: 100%;
+  justify-content: center;
+}
+.template-actions-icons {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  min-height: 32px;
+}
+
+/* Скрытая рамка, в которой редактор рисует недостающую миниатюру. */
+.thumbnail-frame {
+  position: fixed;
+  left: -9999px;
+  width: 1000px;
+  height: 800px;
+  border: 0;
+}
+
+/* Замечание согласующего: место (ссылка в редактор) и что поправить. */
+.approval-note-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.approval-note-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  color: var(--ou-accent-default, #7700ff);
+  text-decoration: underline;
+  cursor: pointer;
+}
