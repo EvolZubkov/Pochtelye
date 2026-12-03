@@ -6,6 +6,7 @@ from app.mail.base import (
     MailCredentials,
     MailError,
     Meeting,
+    ScheduledChanges,
     SenderBackend,
     Suggestion,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "MailCredentials",
     "MailError",
     "Meeting",
+    "ScheduledChanges",
     "SenderBackend",
     "Suggestion",
 ]

@@ -1,6 +1,7 @@
 """Exchange: сборка письма и встречи, замена картинок, SendAs, отложенная отправка."""
 
 import base64
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -267,3 +268,133 @@ def test_suggestions_are_limited(monkeypatch):
     monkeypatch.setattr(ex, "_resolve_names", lambda account, query: many)
 
     assert len(_sender().suggest(CREDENTIALS, "ив")) == ex.SUGGEST_LIMIT
+
+
+# --- отложенные письма: метка, сверка, отмена, замена, исходник ---------------------------------
+
+
+class WaitingItem:
+    def __init__(self, outbox, schedule_id):
+        self.outbox = outbox
+        self.pochtelye_schedule_id = schedule_id
+        self.trashed = False
+
+    def move_to_trash(self):
+        self.trashed = True
+        self.outbox.items.remove(self)
+
+
+class Outbox(FakeFolder):
+    def __init__(self, *schedule_ids):
+        self.items = [WaitingItem(self, i) for i in schedule_ids]
+
+    def all(self):
+        return list(self.items)
+
+
+class StoredSource:
+    def __init__(self, content=b"", name="source.json"):
+        self.attachments = [type("A", (), {"name": name, "content": content})()]
+        self.deleted = False
+
+    def delete(self):
+        self.deleted = True
+
+
+class SourceFolder:
+    def __init__(self, *items):
+        self.items = list(items)
+
+    def filter(self, subject):
+        self.asked = subject
+        return list(self.items)
+
+
+def _account(*schedule_ids):
+    account = FakeAccount()
+    account.outbox = Outbox(*schedule_ids)
+    return account
+
+
+def test_deferred_letter_carries_the_send_id_so_it_can_be_found_later():
+    when = datetime(2030, 5, 1, 7, 0, tzinfo=UTC)
+
+    _sender().send_letter(CREDENTIALS, _letter(send_at=when, job_id="job-1"))
+
+    assert FakeMessage.instances[0].pochtelye_schedule_id == "job-1"
+
+
+def test_waiting_reports_only_letters_still_in_the_outbox():
+    sender = _sender(_account("a", "b"))
+
+    found = sender.waiting(CREDENTIALS, ("a", "c"))
+
+    assert found == {"a"}
+
+
+def test_cancel_removes_the_letter_and_its_source(monkeypatch):
+    account = _account("a")
+    stored = StoredSource()
+    monkeypatch.setattr(ex, "_source_items", lambda acc, job_id: [stored])
+
+    _sender(account).cancel_scheduled(CREDENTIALS, "a")
+
+    assert account.outbox.items == [] and stored.deleted is True
+
+
+def test_cancelling_a_letter_that_is_gone_has_its_own_code():
+    with pytest.raises(MailError) as raised:
+        _sender(_account("other")).cancel_scheduled(CREDENTIALS, "a")
+
+    assert raised.value.code == "mail_scheduled_gone"
+
+
+def test_source_is_saved_as_a_json_attachment(monkeypatch):
+    folder = object()
+    monkeypatch.setattr(ex, "_source_folder", lambda account, create=False: folder)
+
+    _sender().save_source(CREDENTIALS, "job-1", {"blocks": [{"t": "Привет"}]})
+
+    [item] = FakeMessage.instances
+    [attachment] = item.attached
+    assert item.fields["folder"] is folder
+    assert item.fields["subject"].endswith("job-1")
+    assert attachment.name == "source.json"
+    assert json.loads(attachment.content.decode()) == {"blocks": [{"t": "Привет"}]}
+    assert item.calls == ["save"]
+
+
+def test_source_is_read_back(monkeypatch):
+    content = json.dumps({"blocks": [1]}).encode()
+    monkeypatch.setattr(ex, "_source_items", lambda acc, job_id: [StoredSource(content)])
+
+    assert _sender().read_source(CREDENTIALS, "job-1") == {"blocks": [1]}
+
+
+def test_missing_source_reads_as_none(monkeypatch):
+    monkeypatch.setattr(ex, "_source_items", lambda acc, job_id: [StoredSource(b"{}", "other")])
+
+    assert _sender().read_source(CREDENTIALS, "job-1") is None
+
+
+def test_source_lookup_without_the_service_folder_finds_nothing(monkeypatch):
+    monkeypatch.setattr(ex, "_source_folder", lambda account, create=False: None)
+
+    assert ex._source_items(FakeAccount(), "job-1") == []
+
+
+def test_source_lookup_filters_by_subject(monkeypatch):
+    folder = SourceFolder("x")
+    monkeypatch.setattr(ex, "_source_folder", lambda account, create=False: folder)
+
+    assert ex._source_items(FakeAccount(), "job-1") == ["x"]
+    assert folder.asked.endswith("job-1")
+
+
+def test_failed_source_deletion_does_not_break_cancel(monkeypatch):
+    def broken(account, job_id):
+        raise RuntimeError("folder is locked")
+
+    monkeypatch.setattr(ex, "_source_items", broken)
+
+    _sender(_account("a")).cancel_scheduled(CREDENTIALS, "a")

@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import json
 import logging
 import mimetypes
 import re
@@ -23,6 +24,7 @@ from exchangelib import (
     Credentials,
     ExtendedProperty,
     FileAttachment,
+    Folder,
     HTMLBody,
     Mailbox,
     Message,
@@ -32,12 +34,14 @@ from exchangelib import (
 from exchangelib.ewsdatetime import EWSDateTime
 from exchangelib.protocol import BaseProtocol, close_connections
 
+from app.mail import scheduled
 from app.mail.base import (
     Attachment,
     Letter,
     MailCredentials,
     MailError,
     Meeting,
+    ScheduledChanges,
     Suggestion,
 )
 
@@ -48,6 +52,9 @@ _T = TypeVar("_T")
 _CERTIFICATE_MARK = "CERTIFICATE_VERIFY_FAILED"
 _IMPORTANCE = {"low": "Low", "high": "High"}
 _INLINE_IMAGE = re.compile(r'src="data:([^;"]+);base64,([^"]+)"')
+SOURCE_FOLDER = "Почтелье"  # служебная папка ящика автора
+SOURCE_FILE = "source.json"
+SOURCE_SUBJECT = "Почтелье: исходник"
 
 
 class DeferredSendTime(ExtendedProperty):
@@ -60,10 +67,17 @@ class ClientDeferredTime(ExtendedProperty):
     property_type = "SystemTime"
 
 
+class ScheduleId(ExtendedProperty):
+    distinguished_property_set_id = "PublicStrings"
+    property_name = "PochtelyeScheduleId"  # номер отправки на письме в «Исходящих»
+    property_type = "String"
+
+
 def _register_properties() -> None:
     for name, prop in (
         ("deferred_delivery_time", DeferredSendTime),
         ("client_deferred_delivery_time", ClientDeferredTime),
+        ("pochtelye_schedule_id", ScheduleId),
     ):
         try:
             Message.register(name, prop)
@@ -244,6 +258,84 @@ def _ews_time(moment: datetime) -> EWSDateTime:
     return EWSDateTime.from_datetime(moment.astimezone(UTC))
 
 
+# --- отложенные письма и исходники -----------------------------------------------------------
+
+
+def _waiting_items(account: Any, job_id: str) -> list:
+    return [
+        item
+        for item in account.outbox.all()
+        if getattr(item, "pochtelye_schedule_id", None) == job_id
+    ]
+
+
+def _remove_waiting(account: Any, job_id: str) -> None:
+    """Письмо уходит в «Удалённые»; если его в «Исходящих» уже нет, это отдельная ошибка."""
+    items = _waiting_items(account, job_id)
+    if not items:
+        raise MailError("mail_scheduled_gone")
+    for item in items:
+        item.move_to_trash()
+    if _waiting_items(account, job_id):
+        raise MailError("mail_failed")
+
+
+def _source_folder(account: Any, create: bool = False) -> Any:
+    root = account.msg_folder_root
+    try:
+        return root // SOURCE_FOLDER
+    except errors.ErrorFolderNotFound:
+        if not create:
+            return None
+    folder = Folder(parent=root, name=SOURCE_FOLDER)
+    folder.save()
+    return folder
+
+
+def _source_items(account: Any, job_id: str) -> list:
+    folder = _source_folder(account)
+    if folder is None:
+        return []
+    return list(folder.filter(subject=f"{SOURCE_SUBJECT} {job_id}"))
+
+
+def _source_ids(account: Any) -> set[str]:
+    """Номера отправок, у которых в служебной папке есть исходник."""
+    folder = _source_folder(account)
+    if folder is None:
+        return set()
+    prefix = f"{SOURCE_SUBJECT} "
+    subjects = (item.subject or "" for item in folder.all().only("subject"))
+    return {s[len(prefix) :] for s in subjects if s.startswith(prefix)}
+
+
+def _delete_source(account: Any, job_id: str) -> None:
+    """Исходник вторичен: сбой его удаления не должен ломать отмену или замену."""
+    try:
+        for item in _source_items(account, job_id):
+            item.delete()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _write_source(account: Any, job_id: str, source: dict[str, Any]) -> None:
+    """Исходник письма вложением в служебной папке; прежний исходник заменяется."""
+    _delete_source(account, job_id)
+    item = Message(
+        account=account,
+        folder=_source_folder(account, create=True),
+        subject=f"{SOURCE_SUBJECT} {job_id}",
+    )
+    item.attach(
+        FileAttachment(
+            name=SOURCE_FILE,
+            content_type="application/json",
+            content=json.dumps(source, ensure_ascii=False).encode("utf-8"),
+        )
+    )
+    item.save()
+
+
 # --- отправка --------------------------------------------------------------------------------
 
 
@@ -296,6 +388,8 @@ class ExchangeSender:
     def _run(self, credentials: MailCredentials, work: Callable[[Any], _T]) -> _T:
         try:
             return work(self._open_account(credentials))
+        except MailError:
+            raise
         except RecipientNotFound:
             raise MailError("mail_recipient_not_found") from None
         except Exception as error:  # noqa: BLE001 - любой сбой превращается в код без деталей
@@ -326,6 +420,8 @@ class ExchangeSender:
             if letter.send_at is not None:
                 message.deferred_delivery_time = _ews_time(letter.send_at)
                 message.client_deferred_delivery_time = _ews_time(letter.send_at)
+                if letter.job_id:
+                    message.pochtelye_schedule_id = letter.job_id
             for attachment in [*inline, *_files(letter.attachments)]:
                 message.attach(attachment)
             if letter.send_at is not None:
@@ -352,6 +448,68 @@ class ExchangeSender:
             )
             # Одним вызовом: приглашения уходят при создании.
             item.save(send_meeting_invitations="SendToAllAndSaveCopy")
+
+        self._run(credentials, work)
+
+    def waiting(self, credentials: MailCredentials, job_ids: tuple[str, ...]) -> set[str]:
+        wanted = set(job_ids)
+
+        def work(account: Any) -> set[str]:
+            found = {getattr(item, "pochtelye_schedule_id", None) for item in account.outbox.all()}
+            return wanted & found
+
+        return self._run(credentials, work)
+
+    def cancel_scheduled(self, credentials: MailCredentials, job_id: str) -> None:
+        def work(account: Any) -> None:
+            _remove_waiting(account, job_id)
+            _delete_source(account, job_id)
+
+        self._run(credentials, work)
+
+    def save_source(
+        self, credentials: MailCredentials, job_id: str, source: dict[str, Any]
+    ) -> None:
+        self._run(credentials, lambda account: _write_source(account, job_id, source))
+
+    def read_source(self, credentials: MailCredentials, job_id: str) -> dict[str, Any] | None:
+        def work(account: Any) -> dict[str, Any] | None:
+            for item in _source_items(account, job_id):
+                for attachment in item.attachments:
+                    if attachment.name == SOURCE_FILE:
+                        return json.loads(attachment.content.decode("utf-8"))
+            return None
+
+        return self._run(credentials, work)
+
+    def list_scheduled(self, credentials: MailCredentials) -> list[dict[str, Any]]:
+        return self._run(credentials, scheduled.list_scheduled)
+
+    def cancel_item(self, credentials: MailCredentials, item_id: str) -> str | None:
+        return self._run(credentials, lambda account: scheduled.cancel_item(account, item_id))
+
+    def update_scheduled(
+        self, credentials: MailCredentials, item_id: str, changes: ScheduledChanges
+    ) -> None:
+        self._run(
+            credentials, lambda account: scheduled.update_scheduled(account, item_id, changes)
+        )
+
+    def replace_body(
+        self,
+        credentials: MailCredentials,
+        schedule_id: str,
+        html: str,
+        attachments: tuple[Attachment, ...],
+        source: dict[str, Any],
+    ) -> None:
+        def work(account: Any) -> None:
+            scheduled.replace_body(account, schedule_id, html, attachments)
+            # Текст уже заменён; сбой исходника не должен выглядеть как сбой письма.
+            try:
+                _write_source(account, schedule_id, source)
+            except Exception:  # noqa: BLE001
+                pass
 
         self._run(credentials, work)
 

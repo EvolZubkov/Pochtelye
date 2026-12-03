@@ -8,12 +8,13 @@ import base64
 import binascii
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Annotated, TypeVar
+from typing import Annotated, Any, TypeVar
 
 import structlog
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field, SecretStr, StringConstraints, field_validator
 
+from app import send_rules
 from app.access import Access, get_access
 from app.config import Settings
 from app.deps import get_current_user, get_repository, get_settings
@@ -36,6 +37,7 @@ from app.repository import (
     Role,
     SendJob,
     SendKind,
+    SendStatus,
     User,
 )
 from app.routes_sends import KIND_FEATURES
@@ -53,7 +55,15 @@ MIN_SUGGEST_CHARS = 2
 MAX_SUGGEST_CHARS = 100
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 # Ошибка адресата — не сбой сервера, остальные ошибки почты отдаются как 502.
-STATUS_BY_CODE = {"mail_recipient_not_found": 400}
+STATUS_BY_CODE = {
+    "mail_recipient_not_found": 400,
+    "mail_scheduled_gone": 409,
+    "mail_too_close": 409,
+    "mail_replace_failed": 409,
+    "mail_unsupported_attachment": 400,
+}
+# Письма нет в «Исходящих»: если срок уже пришёл, оно ушло (запас на задержку часов).
+SENT_GRACE = timedelta(minutes=1)
 
 Address = Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_FIELD)]
 T = TypeVar("T")
@@ -96,6 +106,8 @@ class LetterRequest(Message):
     send_at: str | None = Field(default=None, max_length=40)
     importance: str = Field(default="normal", pattern="^(low|normal|high)$")
     read_receipt: bool = False
+    #: Блоки письма: по ним отложенное письмо потом можно изменить (хранятся в ящике автора).
+    source: dict[str, Any] | None = None
 
 
 class MeetingRequest(Message):
@@ -221,6 +233,55 @@ def _record(
     )
 
 
+def reconcile_gone(
+    repository: Repository, job_id: str, user_id: str, now: datetime
+) -> SendJob | None:
+    """Письма нет в «Исходящих»: срок пришёл — оно ушло, иначе его убрали из почты вручную."""
+
+    def apply(current: SendJob) -> SendJob:
+        if current.status != SendStatus.SCHEDULED:
+            return current
+        if current.send_at <= now + SENT_GRACE:
+            return current.with_changes(
+                recipients=tuple(
+                    Recipient(r.email, RecipientStatus.SENT)
+                    if r.status == RecipientStatus.PENDING
+                    else r
+                    for r in current.recipients
+                )
+            )
+        return send_rules.cancel_job(current, user_id, now)
+
+    return repository.change_send_job(job_id, apply)
+
+
+def cancel_record(
+    repository: Repository, job_id: str, user_id: str, now: datetime
+) -> SendJob | None:
+    """Письмо убрано из почты: запись становится отменённой."""
+    return repository.change_send_job(
+        job_id, lambda current: send_rules.cancel_job(current, user_id, now)
+    )
+
+
+def _store_source(
+    sender: SenderBackend,
+    credentials: MailCredentials,
+    job_id: str,
+    body: "LetterRequest",
+) -> str | None:
+    """Исходник нужен только для правки письма: письмо уже отложено, поэтому сбой не ошибка.
+    Возвращает код причины, если исходник не сохранён."""
+    if body.source is None:
+        return "source_missing"
+    try:
+        sender.save_source(credentials, job_id, body.source)
+    except MailError as error:
+        log.info("mail_source_not_saved", result=error.code)
+        return error.code
+    return None
+
+
 def _mark(
     repository: Repository, job: SendJob, status: RecipientStatus, error: str | None = None
 ) -> None:
@@ -285,19 +346,52 @@ def send_letter(
     if send_at is not None and send_at <= now:
         raise AppError("time_in_past", "Время отправки должно быть в будущем", 400)
 
-    letter = Letter(
-        subject, body.html_body, to, cc, bcc, attachments, send_at, body.importance,
-        body.read_receipt,
+    job = _record(
+        repository,
+        user,
+        SendKind.LETTER,
+        subject,
+        credentials.email,
+        send_at or now,
+        (*to, *cc, *bcc),
     )
-    job = _record(repository, user, SendKind.LETTER, subject, credentials.email,
-                  send_at or now, (*to, *cc, *bcc))
+    letter = Letter(
+        subject,
+        body.html_body,
+        to,
+        cc,
+        bcc,
+        attachments,
+        send_at,
+        body.importance,
+        body.read_receipt,
+        job.id,
+    )
     copy_saved = _deliver(
-        repository, limiter, user, job, lambda: sender.send_letter(credentials, letter),
+        repository,
+        limiter,
+        user,
+        job,
+        lambda: sender.send_letter(credentials, letter),
         None if send_at else RecipientStatus.SENT,
     )
-    log.info("mail_sent", kind="letter", send_id=job.id, count=job.recipient_count,
-             deferred=send_at is not None)
-    return ok({"sendId": job.id, "copySaved": copy_saved, "deferred": send_at is not None})
+    source_error = _store_source(sender, credentials, job.id, body) if send_at else None
+    log.info(
+        "mail_sent",
+        kind="letter",
+        send_id=job.id,
+        count=job.recipient_count,
+        deferred=send_at is not None,
+    )
+    return ok(
+        {
+            "sendId": job.id,
+            "copySaved": copy_saved,
+            "deferred": send_at is not None,
+            "sourceSaved": None if not send_at else source_error is None,
+            "sourceError": source_error,
+        }
+    )
 
 
 @router.post("/meetings", response_model=Envelope)
@@ -318,12 +412,32 @@ def send_meeting(
     if end <= start:
         raise AppError("meeting_end_before_start", "Окончание должно быть позже начала", 400)
 
-    meeting = Meeting(subject, body.html_body, to, cc, bcc, body.location.strip(), start, end,
-                      _decoded(body.attachments))
-    job = _record(repository, user, SendKind.MEETING, subject, credentials.email,
-                  datetime.now(UTC), (*to, *cc, *bcc))
+    meeting = Meeting(
+        subject,
+        body.html_body,
+        to,
+        cc,
+        bcc,
+        body.location.strip(),
+        start,
+        end,
+        _decoded(body.attachments),
+    )
+    job = _record(
+        repository,
+        user,
+        SendKind.MEETING,
+        subject,
+        credentials.email,
+        datetime.now(UTC),
+        (*to, *cc, *bcc),
+    )
     _deliver(
-        repository, limiter, user, job, lambda: sender.send_meeting(credentials, meeting),
+        repository,
+        limiter,
+        user,
+        job,
+        lambda: sender.send_meeting(credentials, meeting),
         RecipientStatus.SENT,
     )
     log.info("mail_sent", kind="meeting", send_id=job.id, count=job.recipient_count)
@@ -344,4 +458,3 @@ def suggest_recipients(
         return ok([])
     found = _guarded(limiter, user, lambda: sender.suggest(credentials, query))
     return ok([{"name": item.name, "email": item.email} for item in found])
-
