@@ -18,6 +18,30 @@
 
     const nativeFetch = window.fetch.bind(window);
 
+    // Редактор в визуале приложения: тема всегда светлая, а токены и шрифт кита берутся из
+    // стилей страницы, в которую он встроен (ou-theme.css сопоставляет их переменным редактора).
+    try {
+        localStorage.setItem('email-builder-theme', 'light');
+    } catch (_) {
+        /* хранилище недоступно: редактор сам выберет тему */
+    }
+
+    function adoptHostStyles() {
+        if (window.parent === window) return;
+        try {
+            const links = window.parent.document.querySelectorAll('link[rel="stylesheet"]');
+            links.forEach((link) => {
+                const copy = document.createElement('link');
+                copy.rel = 'stylesheet';
+                copy.href = link.href;
+                document.head.prepend(copy);
+            });
+        } catch (_) {
+            /* страница из другого источника: остаются запасные значения ou-theme.css */
+        }
+    }
+    adoptHostStyles();
+
     const PREVIEW_VERSION = 2;
     const PAGE_LIMIT = 200;
     const MAX_PAGES = 50;
@@ -473,8 +497,7 @@
             position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none;
             margin: 0; border: 0; border-radius: 0;
         }
-        .preview-only #template-preview-title,
-        .preview-only #template-preview-modal .modal-close,
+        .preview-only #template-preview-modal .modal-header,
         .preview-only #template-preview-modal .modal-footer { display: none; }
     `;
 

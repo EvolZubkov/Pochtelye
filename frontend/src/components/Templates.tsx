@@ -105,7 +105,7 @@ export function Templates({ user, onOpen }: TemplatesProps) {
       )}
 
       {dialog?.action === 'preview' && (
-        <TemplatePreviewModal template={dialog.template} onClose={close} />
+        <TemplatePreviewModal template={dialog.template} onClose={close} onOpen={onOpen} />
       )}
       {(dialog?.action === 'change' || dialog?.action === 'copy') && (
         <TemplateFormModal

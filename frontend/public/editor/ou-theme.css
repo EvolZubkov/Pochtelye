@@ -1,0 +1,153 @@
+/* ou-theme.css — редактор в визуале приложения (UI Kit «Университета РТ»).
+ *
+ * Цвета берутся из токенов кита --ou-*: bridge.js подключает в редактор стили страницы, в
+ * которую он встроен. Без них (редактор открыт отдельно) работают запасные значения.
+ * Тёмная тема редактора не используется: приложение светлое.
+ */
+
+html[data-theme="light"] {
+    /* Основные фоны */
+    --bg-primary: var(--ou-bg-page, #f4f4f6);
+    --bg-secondary: var(--ou-bg-surface-1, #ffffff);
+    --bg-tertiary: var(--ou-bg-surface-2, #ffffff);
+    --bg-input: var(--ou-bg-input, #ffffff);
+    --bg-hover: var(--ou-bg-hover, #ececf1);
+    --bg-selected: var(--ou-accent-soft, #efe5ff);
+
+    /* Границы */
+    --border-primary: var(--ou-border-soft, #e4e4ea);
+    --border-secondary: var(--ou-border-default, #d4d4dc);
+    --border-color: var(--ou-border-default, #d4d4dc);
+    --border-tertiary: var(--ou-border-strong, #b9b9c6);
+    --border-hover: var(--ou-border-hover, #9a9aab);
+    --border-focus: var(--ou-border-focus, #7700ff);
+    --border-dashed: var(--ou-border-strong, #b9b9c6);
+
+    /* Текст */
+    --text-primary: var(--ou-fg-default, #1a1a24);
+    --text-secondary: var(--ou-fg-default, #1a1a24);
+    --text-tertiary: var(--ou-fg-muted, #5b5b6b);
+    --text-muted: var(--ou-fg-muted, #5b5b6b);
+    --text-disabled: var(--ou-fg-disabled, #a5a5b3);
+    --text-placeholder: var(--ou-fg-subtle, #8b8b9a);
+
+    /* Акценты */
+    --accent-primary: var(--ou-accent-default, #7700ff);
+    --accent-primary-hover: var(--ou-accent-hover, #6200d6);
+    --accent-secondary: var(--ou-accent-default, #7700ff);
+    --accent-secondary-hover: var(--ou-accent-hover, #6200d6);
+    --accent-success: var(--ou-success-default, #1f9d63);
+    --accent-success-hover: var(--ou-success-hover, #178350);
+    --accent-danger: var(--ou-error-default, #d92d3a);
+    --accent-danger-hover: var(--ou-error-hover, #b82230);
+    --accent-purple: var(--ou-accent-default, #7700ff);
+    --accent-purple-hover: var(--ou-accent-hover, #6200d6);
+
+    /* Тени */
+    --shadow-sm: 0 1px 2px rgba(26, 26, 36, 0.06);
+    --shadow-md: 0 4px 12px rgba(26, 26, 36, 0.08);
+    --shadow-lg: 0 12px 28px rgba(26, 26, 36, 0.12);
+    --shadow-panel: 4px 0 16px rgba(26, 26, 36, 0.06);
+
+    /* Холст, блоки, модальные окна */
+    --canvas-bg: var(--ou-bg-page, #f4f4f6);
+    --block-bg: var(--ou-bg-surface-1, #ffffff);
+    --block-content-bg: var(--ou-bg-muted, #f7f7fa);
+    --modal-overlay: var(--ou-bg-overlay, rgba(26, 26, 36, 0.4));
+    --modal-bg: var(--ou-bg-elevated, #ffffff);
+    --scrollbar-track: transparent;
+    --scrollbar-thumb: var(--ou-border-strong, #c4c4d0);
+    --scrollbar-thumb-hover: var(--ou-border-hover, #9a9aab);
+
+    --card-bg: var(--ou-bg-surface-1, #ffffff);
+    --card-border: var(--ou-border-soft, #e4e4ea);
+    --section-header-color: var(--ou-fg-muted, #5b5b6b);
+
+    --tab-bg: var(--ou-bg-muted, #f0f0f4);
+    --tab-active-bg: var(--ou-accent-default, #7700ff);
+    --tab-text: var(--ou-fg-muted, #5b5b6b);
+    --tab-active-text: var(--ou-accent-on-default, #ffffff);
+
+    --slider-track: var(--ou-border-default, #d4d4dc);
+    --slider-fill: var(--ou-accent-default, #7700ff);
+    --slider-thumb: #ffffff;
+
+    /* Окна отправки письма и встречи */
+    --exchange-modal-bg: var(--ou-bg-elevated, #ffffff);
+    --exchange-modal-border: var(--ou-border-soft, #e4e4ea);
+    --exchange-modal-close-bg: var(--ou-bg-muted, #f0f0f4);
+    --exchange-modal-close-color: var(--ou-fg-muted, #5b5b6b);
+    --exchange-modal-close-hover-bg: var(--ou-bg-hover, #ececf1);
+    --input-bg: var(--ou-bg-input, #ffffff);
+    --input-border: var(--ou-border-default, #d4d4dc);
+    --input-border-hover: var(--ou-border-hover, #9a9aab);
+    --input-border-focus: var(--ou-border-focus, #7700ff);
+    --input-focus-ring: var(--ou-accent-soft, rgba(119, 0, 255, 0.18));
+    --input-text: var(--ou-fg-default, #1a1a24);
+    --input-placeholder: var(--ou-fg-subtle, #8b8b9a);
+    --exchange-btn-secondary-bg: var(--ou-bg-muted, #f0f0f4);
+    --exchange-btn-secondary-hover: var(--ou-bg-hover, #ececf1);
+}
+
+/* Шрифт приложения во всём редакторе, включая поля и кнопки */
+body,
+button,
+input,
+select,
+textarea {
+    font-family: var(--ou-font-family-base, 'RostelecomBasis', system-ui, sans-serif);
+}
+
+/* Меню «Файл / Вид / Справка» — оболочка настольного приложения v2: в веб-версии его
+   действия есть на панели инструментов и в навигации приложения. */
+.admin-menu-bar,
+.user-menu-bar,
+#theme-toggle-btn-user-editor,
+#theme-toggle-btn-user-start,
+#theme-toggle-btn {
+    display: none !important;
+}
+
+/* Шаблоны выбираются на странице «Шаблоны» приложения, а не на стартовом экране редактора. */
+#start-screen {
+    display: none !important;
+}
+
+/* Меню убрано, поэтому шапка редактора липнет к самому верху. */
+.editor-header {
+    top: 0 !important;
+}
+
+/* Кнопки панели инструментов: главное действие — акцентное, остальные — нейтральные. */
+html[data-theme="light"] .btn-save {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--ou-accent-on-default, #ffffff);
+}
+
+html[data-theme="light"] .btn-save:hover {
+    background: var(--accent-primary-hover);
+    border-color: var(--accent-primary-hover);
+}
+
+html[data-theme="light"] .btn-send {
+    background: var(--ou-accent-soft, #efe5ff);
+    border-color: var(--ou-accent-border, #cfb2ff);
+    color: var(--ou-accent-on-soft, var(--accent-primary));
+}
+
+html[data-theme="light"] .btn-send:hover {
+    background: var(--ou-accent-container-hover, #e3d1ff);
+    border-color: var(--accent-primary);
+}
+
+html[data-theme="light"] .btn-meeting {
+    background: var(--bg-secondary);
+    border-color: var(--border-secondary);
+    color: var(--text-primary);
+}
+
+html[data-theme="light"] .btn-meeting:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-hover);
+}

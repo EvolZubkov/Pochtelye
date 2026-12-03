@@ -29,6 +29,8 @@ interface TemplateGridProps {
 }
 
 const ICON_SIZE = 18;
+/** Пять карточек в ряд: так шаблоны крупнее и не мельтешат. */
+const TEMPLATE_COLUMNS = 5;
 
 const ICONS: Record<TemplateAction, LucideIcon> = {
   preview: Eye,
@@ -51,7 +53,7 @@ export function TemplateGrid({ items, onOpen, actions }: TemplateGridProps) {
   };
 
   return (
-    <Grid minItem="sm" gap={4} aria-label={t.templates.title}>
+    <Grid cols={TEMPLATE_COLUMNS} gap={4} aria-label={t.templates.title}>
       {items.map((template) => (
         <Card key={template.id} className="template-card">
           <CardHeader title={template.name} subtitle={template.category || t.templates.uncategorized} />
