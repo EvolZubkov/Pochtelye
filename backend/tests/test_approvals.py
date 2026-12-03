@@ -186,7 +186,7 @@ def test_own_personal_template_is_approved_itself_and_edited_in_place(multi_clie
 
     assert created["templateId"] == mine
     assert owner_view["blocks"] == [{"id": 7, "type": "text"}]
-    assert owner_view["name"] == "Моё"
+    assert owner_view["name"] == "Акция"  # название, набранное в окне запроса
 
 
 def test_someone_elses_template_id_makes_a_copy(multi_client):

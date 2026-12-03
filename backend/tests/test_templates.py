@@ -299,3 +299,51 @@ def test_image_data_url_preview_is_accepted(multi_client):
     response = _create(multi_client, EDITOR_SUB, preview="data:image/png;base64,iVBORw0KGgo=")
 
     assert response.status_code == 201
+
+
+def test_editor_cannot_take_a_shared_template_from_other_audiences(multi_client):
+    b2c = _audience(multi_client, "B2C")
+    b2b = _audience(multi_client, "B2B")
+    _put_in_audience(multi_client, EDITOR_SUB, b2c)
+    both = _create(multi_client, ADMIN_SUB, scope="shared", audienceIds=[b2c, b2b]).json()["data"]
+
+    response = multi_client.patch(
+        f"/api/templates/{both['id']}",
+        json={"name": "Новое", "audienceIds": [b2c]},
+        headers=_as(EDITOR_SUB),
+    )
+
+    assert response.json()["data"]["name"] == "Новое"
+    assert sorted(response.json()["data"]["audienceIds"]) == sorted([b2c, b2b])
+
+
+def test_change_of_an_outdated_version_is_refused(multi_client):
+    created = _create(multi_client, USER_SUB).json()["data"]
+    url = f"/api/templates/{created['id']}"
+    first = multi_client.patch(url, json={"name": "Свежее"}, headers=_as(USER_SUB)).json()["data"]
+
+    stale = multi_client.patch(
+        url,
+        json={"name": "Старое", "expectedUpdatedAt": created["updatedAt"]},
+        headers=_as(USER_SUB),
+    )
+    fresh = multi_client.patch(
+        url,
+        json={"name": "Дальше", "expectedUpdatedAt": first["updatedAt"]},
+        headers=_as(USER_SUB),
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "template_changed"
+    assert fresh.json()["data"]["name"] == "Дальше"
+
+
+def test_me_reports_the_audience_the_api_judges_by(multi_client):
+    default = multi_client.get("/api/me", headers=_as(EDITOR_SUB)).json()["data"]["audienceId"]
+    b2c = _audience(multi_client, "B2C")
+    _put_in_audience(multi_client, EDITOR_SUB, b2c)
+
+    moved = multi_client.get("/api/me", headers=_as(EDITOR_SUB)).json()["data"]["audienceId"]
+
+    assert default is not None
+    assert moved == b2c

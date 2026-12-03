@@ -135,7 +135,7 @@ def _template_to_approve(repository: Repository, user: User, body: ApprovalCreat
     source = body.template
     own = repository.get_template(body.template_id) if body.template_id else None
     if own is not None and own.owner_sub == user.sub and own.scope == TemplateScope.PERSONAL:
-        changes = {"blocks": list(source.blocks)}
+        changes = {"name": source.name, "blocks": list(source.blocks)}
         if source.preview:
             changes["preview"] = source.preview
         updated = repository.update_template(own.id, changes)

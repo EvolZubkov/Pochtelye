@@ -147,23 +147,38 @@ def _credentials(
     )
 
 
-def _guarded(limiter: FailureLimiter, user: User, call: Callable[[], T]) -> T:
-    """Неверные пароли подряд блокируют учётную запись в домене: останавливаемся раньше."""
-    if limiter.is_blocked(user.id):
-        raise AppError("too_many_attempts", "Слишком много попыток, попробуйте позже", 429)
-    try:
-        result = call()
-    except MailError as error:
-        if error.code == "mail_auth_failed":
-            limiter.record_failure(user.id)
-        log.info("mail_failed", result=error.code)
-        raise AppError(
-            error.code,
-            "Не удалось выполнить действие с почтой",
-            STATUS_BY_CODE.get(error.code, 502),
-        ) from None
-    limiter.reset(user.id)
-    return result
+# На пользователя больше, чем на учётную запись почты: у человека бывают и свои опечатки.
+MAX_FAILURES_PER_USER = 6
+
+
+def _guarded(
+    limiter: FailureLimiter, user: User, credentials: MailCredentials, call: Callable[[], T]
+) -> T:
+    """Неверные пароли подряд блокируют учётную запись в домене: останавливаемся раньше.
+
+    Считаются два счётчика. По учётной записи почты: сбрасывается только успехом с ней же, поэтому
+    чужой пароль нельзя подбирать, перемежая свой. По пользователю приложения (против перебора
+    многих учётных записей): успехом не сбрасывается и истекает сам.
+    """
+    account = f"{credentials.server}|{credentials.login.strip().lower()}"
+    person = f"user|{user.id}"
+    with limiter.serialized(account, person):
+        if limiter.is_blocked(account) or limiter.is_blocked(person, MAX_FAILURES_PER_USER):
+            raise AppError("too_many_attempts", "Слишком много попыток, попробуйте позже", 429)
+        try:
+            result = call()
+        except MailError as error:
+            if error.code == "mail_auth_failed":
+                limiter.record_failure(account)
+                limiter.record_failure(person)
+            log.info("mail_failed", result=error.code)
+            raise AppError(
+                error.code,
+                "Не удалось выполнить действие с почтой",
+                STATUS_BY_CODE.get(error.code, 502),
+            ) from None
+        limiter.reset(account)
+        return result
 
 
 def _require_function(user: User, access: Access, kind: SendKind) -> None:
@@ -297,13 +312,14 @@ def _deliver(
     limiter: FailureLimiter,
     user: User,
     job: SendJob,
+    credentials: MailCredentials,
     send: Callable[[], T],
     done: RecipientStatus | None,
 ) -> T:
     """Отправляет и обновляет запись: сбой помечает получателей, успех — тех, кому письмо
     ушло сразу (отложенное остаётся в очереди до срока)."""
     try:
-        result = _guarded(limiter, user, send)
+        result = _guarded(limiter, user, credentials, send)
     except AppError as error:
         _mark(repository, job, RecipientStatus.FAILED, error.code)
         raise
@@ -321,7 +337,7 @@ def check_connection(
     limiter: FailureLimiter = Depends(get_mail_limiter),
 ) -> dict:
     credentials = _credentials(body, settings)
-    _guarded(limiter, user, lambda: sender.check_connection(credentials))
+    _guarded(limiter, user, credentials, lambda: sender.check_connection(credentials))
     log.info("mail_check", result="ok")
     return ok({"connected": True})
 
@@ -371,6 +387,7 @@ def send_letter(
         limiter,
         user,
         job,
+        credentials,
         lambda: sender.send_letter(credentials, letter),
         None if send_at else RecipientStatus.SENT,
     )
@@ -436,6 +453,7 @@ def send_meeting(
         limiter,
         user,
         job,
+        credentials,
         lambda: sender.send_meeting(credentials, meeting),
         RecipientStatus.SENT,
     )
@@ -455,5 +473,5 @@ def suggest_recipients(
     query = body.query.strip()
     if len(query) < MIN_SUGGEST_CHARS:
         return ok([])
-    found = _guarded(limiter, user, lambda: sender.suggest(credentials, query))
+    found = _guarded(limiter, user, credentials, lambda: sender.suggest(credentials, query))
     return ok([{"name": item.name, "email": item.email} for item in found])

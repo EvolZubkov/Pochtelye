@@ -314,3 +314,15 @@ def test_immediate_letters_have_no_source(client, sender):
     ).json()["data"]
 
     assert data["sourceSaved"] is None and sender.saved == []
+
+
+def test_source_from_the_mailbox_is_cleaned_before_it_reaches_the_editor(client, sender, me):
+    # Ящик общий: исходник мог положить другой делегат.
+    sender.source = {"blocks": [{"type": "text", "content": "a<img src=x onerror=alert(1)>"}]}
+
+    response = client.post(
+        "/api/mail/scheduled/source", json={"connection": CONNECTION, "scheduleId": "job-1"}
+    )
+
+    assert response.status_code == 200
+    assert "onerror" not in response.text

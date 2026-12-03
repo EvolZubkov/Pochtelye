@@ -75,7 +75,7 @@ describe('block guard', () => {
       content:
         '<p data-bullet="•">Привет, <strong>мир</strong><br><a href="https://rt.ru/">ссылка</a></p>' +
         '<p data-bullet="num:1."><a href="mailto:a@rt.ru">почта</a></p>',
-      title: 'Кнопка "Подробнее" и 2 < 3',
+      title: 'Кнопка «Подробнее» и 2 меньше 3',
       icon: 'data:image/png;base64,AAAA',
       size: 14,
       empty: null,
@@ -91,7 +91,8 @@ describe('block guard', () => {
   it('shows markup as text when the sanitizing library is missing', () => {
     const { guard } = load(null);
 
-    expect(guard.clean(PROBE).startsWith('&lt;img')).toBe(true);
+    expect(guard.clean({ content: PROBE }).content.startsWith('&lt;img')).toBe(true);
+    expect(guard.clean(PROBE)).not.toContain('<');
   });
 
   it('stops at absurdly deep structures', () => {
@@ -111,5 +112,39 @@ describe('block guard', () => {
     expect(at('js/vendor/purify.min.js')).toBeGreaterThan(-1);
     expect(at('block-guard.js')).toBeGreaterThan(at('js/vendor/purify.min.js'));
     expect(at('block-guard.js')).toBeGreaterThan(at(stateFile));
+  });
+});
+
+describe('block guard against split and encoded attacks', () => {
+  /** Так значения склеивает редактор v2: прямо в атрибуты. */
+  const render = (s: Record<string, unknown>) => {
+    const host = document.createElement('div');
+    host.innerHTML = `<img src="${s.renderedImage}" style="width:${s.renderedWidth}px" alt="${s.alt}"><a href="${s.url}">x</a>`;
+    return host;
+  };
+
+  it('leaves no handler and no script address in the editor markup', () => {
+    const { state } = load();
+
+    state.blocks = [
+      block({
+        renderedImage: 'x" t=',
+        renderedWidth: '1 onerror=window.PWNED(1) ',
+        alt: 'x onerror=window.PWNED(2) ',
+        url: '&#106;avascript:window.PWNED(3)',
+      }),
+    ];
+
+    const host = render(settingsOf(state));
+    const names = [...host.querySelectorAll('*')].flatMap((el) => el.getAttributeNames());
+    expect(names.filter((name) => name.startsWith('on'))).toEqual([]);
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('');
+  });
+
+  it('keeps addresses with on-parameters and images as they are', () => {
+    const { guard } = load();
+    const kept = { url: 'https://rt.ru/?online=1', src: 'data:image/png;base64,AAAonAbc=' };
+
+    expect(guard.clean({ ...kept })).toEqual(kept);
   });
 });

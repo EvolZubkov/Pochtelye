@@ -64,7 +64,7 @@ def test_ordinary_content_is_kept():
     settings = {
         "content": '<p data-bullet="num:1.">Привет, <strong>мир</strong><br>'
         '<a href="https://rt.ru/?a=1&amp;b=2">ссылка</a></p>',
-        "title": 'Кнопка "Подробнее" и 2 < 3',
+        "title": "Кнопка «Подробнее» и 2 меньше 3",
         "icon": "data:image/png;base64,AAAA",
         "url": "mailto:a@rt.ru",
         "size": 14,
@@ -141,3 +141,50 @@ def test_deeply_nested_blocks_are_refused(multi_client):
         value = {"a": value}
 
     assert _api_template(multi_client, [value]).status_code == 422
+
+
+def test_quoting_cannot_be_split_across_fields():
+    cleaned = _clean(
+        renderedImage='x" t=',
+        renderedWidth="1 onerror=window.PWNED(1) ",
+        alt="x onerror=window.PWNED(2) ",
+    )
+
+    assert not any(quote in value for value in cleaned.values() for quote in "\"'<>")
+    assert not any("onerror=" in value for value in cleaned.values())
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "&#106;avascript:alert(1)",
+        "&#x6A;avascript&colon;alert(1)",
+        "jav&Tab;ascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+    ],
+)
+def test_script_addresses_written_with_entities_are_dropped(value):
+    assert _clean(url=value)["url"] == ""
+
+
+@pytest.mark.parametrize("field", ["alt", "renderedImage", "color", "title"])
+def test_plain_fields_cannot_leave_an_attribute_or_open_a_tag(field):
+    cleaned = _clean(**{field: "a\"b'c`d< e>f"})[field]
+
+    assert cleaned == "a“b’c‘d‹ e›f"
+
+
+def test_quotes_in_formatted_text_become_entities():
+    cleaned = _clean(content='<p>Он сказал "да"</p>')["content"]
+
+    assert cleaned == "<p>Он сказал &quot;да&quot;</p>"
+
+
+def test_addresses_and_images_stay_untouched():
+    settings = {
+        "url": "https://rt.ru/page?online=1&b=2",
+        "src": "data:image/png;base64,AAAonAbc=",
+        "icon": "banner-icons/Восклицательный знак.png",
+    }
+
+    assert _clean(**settings) == settings

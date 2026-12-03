@@ -1,6 +1,10 @@
+import threading
 import time
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
+STRIPES = 64
 
 
 class FailureLimiter:
@@ -21,6 +25,8 @@ class FailureLimiter:
         self._window = window_seconds
         self._clock = clock
         self._failures: dict[str, deque[float]] = defaultdict(deque)
+        # Замков фиксированное число: ключи приходят снаружи и не должны раздувать память.
+        self._locks = tuple(threading.Lock() for _ in range(STRIPES))
 
     def _recent(self, key: str) -> deque[float]:
         failures = self._failures[key]
@@ -31,8 +37,20 @@ class FailureLimiter:
             self._failures.pop(key, None)
         return failures
 
-    def is_blocked(self, key: str) -> bool:
-        return len(self._recent(key)) >= self._max_failures
+    @contextmanager
+    def serialized(self, *keys: str) -> Iterator[None]:
+        """Попытки по одному ключу идут по очереди: параллельные не обгоняют счётчик."""
+        stripes = sorted({hash(key) % STRIPES for key in keys})
+        for index in stripes:
+            self._locks[index].acquire()
+        try:
+            yield
+        finally:
+            for index in reversed(stripes):
+                self._locks[index].release()
+
+    def is_blocked(self, key: str, limit: int | None = None) -> bool:
+        return len(self._recent(key)) >= (limit or self._max_failures)
 
     def record_failure(self, key: str) -> None:
         self._recent(key)

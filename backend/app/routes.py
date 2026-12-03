@@ -4,11 +4,14 @@ from fastapi import APIRouter, Depends
 from pydantic import Field
 
 from app import invites
+from app.access import Access, get_access, resolve_access
+from app.config import Settings
 from app.deps import (
     get_activation_limiter,
     get_current_user,
     get_identity,
     get_repository,
+    get_settings,
 )
 from app.envelope import CamelModel, Envelope, ok
 from app.errors import AppError
@@ -36,14 +39,15 @@ class ActivateRequest(CamelModel):
     code: str = Field(min_length=1, max_length=64)
 
 
-def me_dto(user: User) -> dict:
+def me_dto(user: User, audience_id: str | None) -> dict:
+    """audience_id: действующая аудитория (группа и основная учтены), по ней же судит API."""
     return MeDto(
         id=user.id,
         sub=user.sub,
         email=user.email,
         display_name=user.display_name,
         role=user.role,
-        audience_id=user.audience_id,
+        audience_id=audience_id,
     ).model_dump(by_alias=True, mode="json")
 
 
@@ -53,8 +57,8 @@ def health() -> dict:
 
 
 @router.get("/me", response_model=Envelope)
-def me(user: User = Depends(get_current_user)) -> dict:
-    return ok(me_dto(user))
+def me(user: User = Depends(get_current_user), access: Access = Depends(get_access)) -> dict:
+    return ok(me_dto(user, access.audience_id))
 
 
 @router.post("/me/activate", response_model=Envelope)
@@ -63,6 +67,7 @@ def activate(
     identity: Identity = Depends(get_identity),
     repository: Repository = Depends(get_repository),
     limiter: FailureLimiter = Depends(get_activation_limiter),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
     """Первый вход: человек вводит код приглашения, и запись привязывается к его sub."""
     if repository.get_user_by_sub(identity.sub) is not None:
@@ -75,4 +80,4 @@ def activate(
         limiter.record_failure(identity.sub)
         raise AppError("invite_invalid", "Код приглашения неверен или истёк", 400)
     limiter.reset(identity.sub)
-    return ok(me_dto(user))
+    return ok(me_dto(user, resolve_access(user, repository, settings).audience_id))

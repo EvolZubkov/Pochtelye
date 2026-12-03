@@ -14,6 +14,7 @@ import structlog
 from fastapi import APIRouter, Depends
 from pydantic import Field
 
+from app.block_sanitizer import clean_blocks
 from app.config import Settings
 from app.deps import get_current_user, get_repository, get_settings
 from app.envelope import CamelModel, Envelope, ok
@@ -142,7 +143,9 @@ def refresh_scheduled(
         credentials = _credentials(body.connection, settings, mailbox)
         ids = tuple(job.id for job in jobs)
         try:
-            present = _guarded(limiter, user, partial(sender.waiting, credentials, ids))
+            present = _guarded(
+                limiter, user, credentials, partial(sender.waiting, credentials, ids)
+            )
         except AppError:
             if mailbox == own:
                 raise
@@ -180,7 +183,7 @@ def cancel_scheduled(
     credentials = _credentials(body.connection, settings, job.from_address)
     now = datetime.now(UTC)
     try:
-        _guarded(limiter, user, lambda: sender.cancel_scheduled(credentials, job.id))
+        _guarded(limiter, user, credentials, lambda: sender.cancel_scheduled(credentials, job.id))
     except AppError as error:
         if error.code != "mail_scheduled_gone":
             raise
@@ -224,7 +227,7 @@ def list_panel(
     limiter: FailureLimiter = Depends(get_mail_limiter),
 ) -> dict:
     credentials = _panel_credentials(body, settings)
-    rows = _guarded(limiter, user, partial(sender.list_scheduled, credentials))
+    rows = _guarded(limiter, user, credentials, partial(sender.list_scheduled, credentials))
     _sync_with_mailbox(repository, user, credentials.email, {row["scheduleId"] for row in rows})
     return ok(rows)
 
@@ -241,7 +244,9 @@ def cancel_panel_item(
     credentials = _panel_credentials(body, settings)
     now = datetime.now(UTC)
     try:
-        schedule_id = _guarded(limiter, user, partial(sender.cancel_item, credentials, body.id))
+        schedule_id = _guarded(
+            limiter, user, credentials, partial(sender.cancel_item, credentials, body.id)
+        )
     except AppError as error:
         if error.code == "mail_scheduled_gone" and _own_record(repository, user, body.schedule_id):
             reconcile_gone(repository, body.schedule_id or "", user.id, now)
@@ -292,7 +297,9 @@ def update_panel_item(
 ) -> dict:
     changes = _changes(body)
     credentials = _panel_credentials(body, settings)
-    _guarded(limiter, user, partial(sender.update_scheduled, credentials, body.id, changes))
+    _guarded(
+        limiter, user, credentials, partial(sender.update_scheduled, credentials, body.id, changes)
+    )
     _sync_record(repository, _own_record(repository, user, body.schedule_id), changes)
     log.info("mail_updated", send_id=body.schedule_id)
     return ok({})
@@ -310,7 +317,7 @@ def _row_of(
     job: SendJob,
 ) -> dict:
     """Письмо записи в «Исходящих»; если его там уже нет, запись получает итоговый статус."""
-    rows = _guarded(limiter, user, partial(sender.list_scheduled, credentials))
+    rows = _guarded(limiter, user, credentials, partial(sender.list_scheduled, credentials))
     row = next((r for r in rows if r["scheduleId"] == job.id), None)
     if row is None:
         reconcile_gone(repository, job.id, user.id, datetime.now(UTC))
@@ -350,7 +357,12 @@ def update_send(
     changes = _changes(body)
     credentials = _credentials(body.connection, settings, job.from_address)
     row = _row_of(repository, user, sender, limiter, credentials, job)
-    _guarded(limiter, user, partial(sender.update_scheduled, credentials, row["id"], changes))
+    _guarded(
+        limiter,
+        user,
+        credentials,
+        partial(sender.update_scheduled, credentials, row["id"], changes),
+    )
     _sync_record(repository, job, changes)
     log.info("mail_updated", send_id=job.id)
     return ok({})
@@ -366,10 +378,13 @@ def read_panel_source(
 ) -> dict:
     """Блоки и комментарий письма из служебной папки ящика автора, чтобы изменить текст."""
     credentials = _panel_credentials(body, settings)
-    source = _guarded(limiter, user, partial(sender.read_source, credentials, body.schedule_id))
+    source = _guarded(
+        limiter, user, credentials, partial(sender.read_source, credentials, body.schedule_id)
+    )
     if source is None or not source.get("blocks"):
         raise AppError("source_not_found", "Исходник письма не найден", 404)
-    return ok(source)
+    # Исходник лежит в ящике, куда мог писать и другой делегат: чистим так же, как шаблоны.
+    return ok({**source, "blocks": clean_blocks(list(source["blocks"]))})
 
 
 @router.post("/scheduled/body", response_model=Envelope)
@@ -386,6 +401,7 @@ def replace_panel_body(
     _guarded(
         limiter,
         user,
+        credentials,
         partial(
             sender.replace_body, credentials, body.schedule_id, body.html_body, attachments, source
         ),

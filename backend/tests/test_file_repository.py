@@ -10,6 +10,7 @@ from app.config import Settings
 from app.export_to_files import export_database
 from app.main import create_app
 from app.repository import (
+    NewApproval,
     NewGroup,
     NewSend,
     NewTemplate,
@@ -153,6 +154,7 @@ def test_export_moves_the_database_into_files(tmp_path):
     url = f"sqlite:///{tmp_path / 'db.sqlite3'}"
     source = build_repository(Settings(data_dir=None, database_url=url))
     audience, group, user, template = _fill(source)
+    approval = source.create_approval(NewApproval(template.id, "Шаблон", user.id, user.id, ""))
 
     counts = export_database(make_engine(url), tmp_path / "data")
 
@@ -164,7 +166,9 @@ def test_export_moves_the_database_into_files(tmp_path):
         "templates": 1,
         "sendlog": 1,
         "sends": 0,
+        "approvals": 1,
     }
+    assert target.get_approval(approval.id) == approval
     assert target.get_user(user.id) == user
     assert target.get_template(template.id) == template
     assert target.get_group(group.id) == group

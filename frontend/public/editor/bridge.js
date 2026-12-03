@@ -562,6 +562,11 @@
         }
         const approval = found.body.data;
         await window.openTemplate(approval.templateId, 'personal');
+        // openTemplate сам гасит ошибки: без этой проверки панель сохранила бы в шаблон пустой холст.
+        if (UserAppState.currentTemplateRef?.id !== approval.templateId) {
+            Toast.error('Не удалось открыть шаблон на согласовании');
+            return backToApprovals();
+        }
         const reviewer = approval.status === 'pending' && approval.approverId === me.body.data.id;
         window.ApprovalPanel.start(approval, reviewer, backToApprovals, {
             author: approval.requesterId === me.body.data.id,
@@ -640,6 +645,8 @@
         }
         const frame = document.createElement('iframe');
         frame.style.cssText = `position:fixed;left:-9999px;top:0;width:${THUMB.email}px;height:${THUMB.capture}px;border:0`;
+        // Письмо рисуется без права выполнять скрипты: даже пропущенный очисткой код не сработает.
+        frame.setAttribute('sandbox', 'allow-same-origin');
         try {
             const html = await emailHtmlOf(blocks);
             document.body.appendChild(frame);

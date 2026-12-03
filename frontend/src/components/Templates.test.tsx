@@ -31,9 +31,9 @@ const load = (items: TemplateSummary[] = ITEMS) =>
 
 const names = () => screen.queryAllByRole('heading', { level: 3 }).map((node) => node.textContent);
 
-const ADMIN = { role: 'admin', sub: 'admin' } as const;
-const AUTHOR = { role: 'user', sub: 'u' } as const;
-const USER = { role: 'user', sub: 'v' } as const;
+const ADMIN = { role: 'admin', sub: 'admin', audienceId: null } as const;
+const AUTHOR = { role: 'user', sub: 'u', audienceId: null } as const;
+const USER = { role: 'user', sub: 'v', audienceId: null } as const;
 
 const renderLoaded = async (user: ComponentProps<typeof Templates>['user'] = ADMIN) => {
   render(<Templates user={user} onOpen={vi.fn()} />);
@@ -207,7 +207,9 @@ describe('Templates: actions', () => {
 
     await press('Копировать: Акция');
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).queryByRole('group', { name: 'Кому доступна копия' })).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole('group', { name: 'Кому доступна копия' }),
+    ).not.toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Копировать' }));
 
     await waitFor(() =>
@@ -246,7 +248,9 @@ describe('Templates: actions', () => {
 
     await press('Удалить: Акция');
     expect(remove).not.toHaveBeenCalled();
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить' }));
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить' }),
+    );
 
     await waitFor(() => expect(remove).toHaveBeenCalledWith('3'));
   });

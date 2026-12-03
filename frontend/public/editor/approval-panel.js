@@ -10,6 +10,7 @@ const ApprovalPanel = (() => {
         expert: 'Спикер', table: 'Таблица', canvas: 'Свободный блок',
     };
     const EXCERPT = 60;
+    const OUTDATED = 'Шаблон уже изменили: откройте запрос заново';
 
     let state = null;
 
@@ -94,8 +95,10 @@ const ApprovalPanel = (() => {
         state.buttons.forEach((b) => { b.disabled = true; });
         try {
             await action();
+            return true;
         } catch (error) {
             Toast.error(error.message);
+            return false;
         } finally {
             state?.buttons.forEach((b) => { b.disabled = false; });
         }
@@ -115,14 +118,28 @@ const ApprovalPanel = (() => {
         const text = state.input.value.trim();
         if (!text) return;
         const place = state.target || { blockId: null, block: '' };
-        await saveNotes([...state.notes, { ...place, text }]);
-        state.input.value = '';
+        // Не сохранилось: набранный текст остаётся в поле.
+        if (await saveNotes([...state.notes, { ...place, text }])) state.input.value = '';
     }
 
+    /**
+     * Пишет в шаблон только настоящие правки и только поверх той версии, которую открывали:
+     * иначе решение затёрло бы или одобрило то, что автор успел изменить.
+     */
     async function saveLetter() {
-        await request('PATCH', `/api/templates/${encodeURIComponent(state.approval.templateId)}`, {
+        const path = `/api/templates/${encodeURIComponent(state.approval.templateId)}`;
+        const changed = UserAppState.isDirty
+            || JSON.stringify(UserAppState.blocks) !== JSON.stringify(UserAppState.originalBlocks);
+        if (!changed) {
+            const current = await request('GET', path);
+            if (current.updatedAt !== state.version) throw new Error(OUTDATED);
+            return;
+        }
+        const saved = await request('PATCH', path, {
             blocks: UserAppState.blocks,
+            expectedUpdatedAt: state.version,
         });
+        state.version = saved.updatedAt;
         UserAppState.isDirty = false;
         UserAppState.originalBlocks = JSON.parse(JSON.stringify(UserAppState.blocks));
     }
@@ -203,7 +220,9 @@ const ApprovalPanel = (() => {
      */
     function start(approval, reviewer, onDone, options = {}) {
         const panel = element('aside', 'approval-panel');
-        state = { approval, reviewer, onDone, notes: approval.notes || [], buttons: [], target: null };
+        // Версия шаблона, которую человек видит на холсте.
+        const version = UserAppState.currentTemplate?.updated;
+        state = { approval, reviewer, onDone, version, notes: approval.notes || [], buttons: [], target: null };
         const status = { pending: 'Ждёт решения', revision: 'На доработке', approved: 'Согласовано', rejected: 'Отклонено' }[approval.status];
         // Середина прокручивается, решения всегда на виду внизу.
         const body = element('div', 'approval-body');

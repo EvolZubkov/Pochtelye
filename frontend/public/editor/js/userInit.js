@@ -170,6 +170,7 @@ function initReviewJsonImport() {
 
         if (typeof UserAppState !== 'undefined') {
             UserAppState.currentTemplate   = { name: templateName };
+            UserAppState.currentTemplateRef = null; // письмо из файла: прежний шаблон не перезаписывать
             UserAppState.originalBlocks    = JSON.parse(JSON.stringify(blocks));
             UserAppState.blocks            = JSON.parse(JSON.stringify(blocks));
             UserAppState.isDirty           = false;

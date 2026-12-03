@@ -865,7 +865,13 @@ async function saveAsPersonal() {
     try {
         const savedId = await TemplatesAPI.save(finalName, UserAppState.blocks, 'personal', '', null);
         if (savedId) {
+            // Дальше редактируется копия: «Обновить» и «На согласование» не должны трогать исходный.
+            UserAppState.currentTemplate = { ...UserAppState.currentTemplate, id: savedId, name: finalName };
+            UserAppState.currentTemplateRef = { id: savedId, type: 'personal' };
+            UserAppState.originalBlocks = JSON.parse(JSON.stringify(UserAppState.blocks));
             UserAppState.isDirty = false;
+            const titleEl = document.getElementById('current-template-name');
+            if (titleEl) titleEl.textContent = finalName;
             updateUserEditorMeta();
             toaster.resolve('success', `Сохранено как «${finalName}»`);
             await loadPersonalTemplates();

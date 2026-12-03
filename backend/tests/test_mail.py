@@ -1,6 +1,8 @@
 """Проверка подключения к почтовому серверу: пароль нигде не остаётся."""
 
 import ssl
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import requests
@@ -128,6 +130,52 @@ def test_success_clears_the_count_of_wrong_passwords(repository):
     sender.error = MailError("mail_auth_failed")
 
     assert _check(client).json()["error"]["code"] == "mail_auth_failed"
+
+
+def _login(login):
+    return {**BODY, "login": login}
+
+
+def test_success_with_own_account_does_not_unlock_guessing_another(repository):
+    sender = FakeSender()
+    client = _client(repository, sender)
+    codes = []
+    for _ in range(4):
+        sender.error = MailError("mail_auth_failed")
+        codes.append(client.post("/api/mail/check", json=_login("pr\victim")).json()["error"])
+        sender.error = None
+        client.post("/api/mail/check", json=BODY)
+
+    assert [e["code"] for e in codes] == ["mail_auth_failed"] * 3 + ["too_many_attempts"]
+
+
+def test_guessing_across_many_accounts_is_limited_per_user(repository):
+    sender = FakeSender(MailError("mail_auth_failed"))
+    client = _client(repository, sender)
+
+    codes = [
+        client.post("/api/mail/check", json=_login(f"pr/user{i}")).json()["error"]["code"]
+        for i in range(7)
+    ]
+
+    assert codes == ["mail_auth_failed"] * 6 + ["too_many_attempts"]
+    assert len(sender.checked) == 6
+
+
+def test_parallel_attempts_cannot_outrun_the_limit(repository):
+    class SlowSender(FakeSender):
+        def check_connection(self, credentials):
+            time.sleep(0.05)
+            super().check_connection(credentials)
+
+    sender = SlowSender(MailError("mail_auth_failed"))
+    client = _client(repository, sender)
+    client.get("/api/me")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda _: _check(client), range(8)))
+
+    assert len(sender.checked) == 3
 
 
 def test_not_activated_user_cannot_use_the_server_as_a_probe(multi_client):

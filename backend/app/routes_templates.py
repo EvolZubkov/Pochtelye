@@ -70,6 +70,8 @@ class TemplateUpdate(CamelModel):
     blocks: list[dict] | None = Field(default=None, max_length=MAX_BLOCKS)
     preview: str | None = Field(default=None, max_length=MAX_PREVIEW_CHARS)
     audience_ids: list[str] | None = Field(default=None, max_length=MAX_AUDIENCES)
+    #: updatedAt версии, которую правили: если шаблон с тех пор изменили, правка отклоняется.
+    expected_updated_at: str | None = Field(default=None, max_length=40)
 
     _preview = field_validator("preview")(_image_data_url)
 
@@ -195,6 +197,13 @@ def update_template(
     approving = not allowed and repository.has_pending_approval(template_id, user.id)
     permissions.require(allowed or approving)
     changes = body.model_dump(exclude_unset=True)
+    expected = changes.pop("expected_updated_at", None)
+    if expected is not None and expected != existing.updated_at.isoformat():
+        raise AppError("template_changed", "Шаблон уже изменили: откройте его заново", 409)
+    if not user.role.is_manager:
+        # Привязку меняет только администратор: редактор, правящий шаблон своей аудитории,
+        # иначе отобрал бы его у остальных.
+        changes.pop("audience_ids", None)
     if approving:
         # Согласующий правит само письмо, а не название и привязку чужого шаблона.
         changes = {k: v for k, v in changes.items() if k in ("blocks", "preview")}

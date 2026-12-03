@@ -107,8 +107,13 @@ def _visible(repository: Repository, user: User, job_id: str) -> SendJob:
 def _change_own(
     repository: Repository, user: User, job_id: str, apply: Callable[[SendJob], SendJob]
 ) -> dict:
-    if _visible(repository, user, job_id).sender_id != user.id:
+    job = _visible(repository, user, job_id)
+    if job.sender_id != user.id:
         raise AppError("forbidden", "Изменить отправку может только автор", 403)
+    if job.kind != SendKind.BULK:
+        # Письмо лежит в Exchange у автора: правка одной записи обманула бы, а письмо ушло бы.
+        # Такие действия идут через /api/mail с паролем почты.
+        raise AppError("managed_in_mail", "Это действие выполняется через почту", 409)
     changed = repository.change_send_job(job_id, apply)
     if changed is None:
         raise _not_found()
