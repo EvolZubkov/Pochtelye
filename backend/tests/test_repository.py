@@ -53,10 +53,10 @@ def test_same_email_can_be_invited_again_after_delete(repository):
     user = _invited(repository, email="a@rt.ru", role=Role.ADMIN, sub="s1")
     repository.delete_user(user.id)
 
-    again = _invited(repository, email="a@rt.ru", role=Role.VIEWER)
+    again = _invited(repository, email="a@rt.ru", role=Role.USER)
 
     assert again.id != user.id
-    assert again.role == Role.VIEWER
+    assert again.role == Role.USER
     assert again.sub is None
 
 
@@ -86,14 +86,14 @@ def test_set_invite_unknown_user_returns_none(repository):
     assert repository.set_invite("nope", "h", datetime.now(UTC)) is None
 
 
-def test_ensure_admin_is_idempotent_and_promotes(repository):
-    first = repository.ensure_admin("boot-1")
-    repository.update_user(first.id, {"role": Role.VIEWER})
+def test_ensure_superuser_is_idempotent_and_promotes(repository):
+    first = repository.ensure_superuser("boot-1")
+    repository.update_user(first.id, {"role": Role.USER})
 
-    again = repository.ensure_admin("boot-1")
+    again = repository.ensure_superuser("boot-1")
 
     assert again.id == first.id
-    assert again.role == Role.ADMIN
+    assert again.role == Role.SUPERUSER
 
 
 def test_list_users_paginates_and_searches(repository):

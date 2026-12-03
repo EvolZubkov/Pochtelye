@@ -71,15 +71,15 @@ class UsersMixin:
             ).all()
             return UserPage(items=tuple(to_user(r) for r in rows), total=total or 0)
 
-    def ensure_admin(self, sub: str) -> User:
+    def ensure_superuser(self, sub: str) -> User:
         user = self.get_user_by_sub(sub)
         if user is None:
             try:
-                user = self.create_user(NewUser(email=None, role=Role.ADMIN, sub=sub))
+                user = self.create_user(NewUser(email=None, role=Role.SUPERUSER, sub=sub))
             except IntegrityError:  # параллельный первый запрос уже создал запись
                 user = self.get_user_by_sub(sub)
-        if user.role != Role.ADMIN:
-            user = self.update_user(user.id, {"role": Role.ADMIN}) or user
+        if user.role != Role.SUPERUSER:
+            user = self.update_user(user.id, {"role": Role.SUPERUSER}) or user
         return user
 
     def create_user(self, new: NewUser) -> User:
@@ -194,6 +194,11 @@ class UsersMixin:
             row = self._active_user(session, id=user_id)
             if row is not None:
                 row.last_seen_at = now
+
+    def get_user_labels(self, user_ids: list[str]) -> dict[str, str]:
+        with self._sessions() as session:
+            rows = session.scalars(select(UserRow).where(UserRow.id.in_(user_ids)))
+            return {r.id: label for r in rows if (label := r.display_name or r.email)}
 
     def count_users_by_audience(self, audience_id: str) -> int:
         with self._sessions() as session:

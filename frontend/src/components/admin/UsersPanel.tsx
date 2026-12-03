@@ -21,6 +21,8 @@ import {
   reissueInvite,
 } from '../../api/admin';
 import type { AdminUser, Audience, Group, UserWithInvite } from '../../api/admin';
+import { canManageRole } from '../../api/me';
+import type { Role } from '../../api/me';
 import { formatDateTime, totalPages } from '../../format';
 import { useAsync, useReload } from '../../hooks/useAsync';
 import { useDebounced } from '../../hooks/useDebounced';
@@ -41,7 +43,11 @@ function inviteDialog({ user, inviteCode }: UserWithInvite): Dialog {
   return { kind: 'invite', email: user.email, code: inviteCode };
 }
 
-export function UsersPanel() {
+interface UsersPanelProps {
+  actorRole: Role;
+}
+
+export function UsersPanel({ actorRole }: UsersPanelProps) {
   const [page, setPage] = useState(1);
   const [searchText, setSearchText] = useState('');
   const search = useDebounced(searchText, SEARCH_DEBOUNCE_MS);
@@ -57,7 +63,9 @@ export function UsersPanel() {
   const groupName = (id: string | null) =>
     id ? (groups.find((g) => g.id === id)?.name ?? t.common.none) : t.admin.users.noGroup;
   const audienceName = (id: string | null) =>
-    id ? (audiences.find((a) => a.id === id)?.name ?? t.common.none) : t.admin.users.defaultAudience;
+    id
+      ? (audiences.find((a) => a.id === id)?.name ?? t.common.none)
+      : t.admin.users.defaultAudience;
 
   const closeAndReload = () => {
     setDialog(null);
@@ -75,11 +83,31 @@ export function UsersPanel() {
   };
 
   const columns = [
-    { key: 'email', header: t.admin.users.columns.email, render: (u: AdminUser) => u.email ?? t.common.none },
-    { key: 'name', header: t.admin.users.columns.name, render: (u: AdminUser) => u.displayName ?? t.common.none },
-    { key: 'role', header: t.admin.users.columns.role, render: (u: AdminUser) => <Tag>{t.roles[u.role]}</Tag> },
-    { key: 'audience', header: t.admin.users.columns.audience, render: (u: AdminUser) => audienceName(u.audienceId) },
-    { key: 'group', header: t.admin.users.columns.group, render: (u: AdminUser) => groupName(u.groupId) },
+    {
+      key: 'email',
+      header: t.admin.users.columns.email,
+      render: (u: AdminUser) => u.email ?? t.common.none,
+    },
+    {
+      key: 'name',
+      header: t.admin.users.columns.name,
+      render: (u: AdminUser) => u.displayName ?? t.common.none,
+    },
+    {
+      key: 'role',
+      header: t.admin.users.columns.role,
+      render: (u: AdminUser) => <Tag>{t.roles[u.role]}</Tag>,
+    },
+    {
+      key: 'audience',
+      header: t.admin.users.columns.audience,
+      render: (u: AdminUser) => audienceName(u.audienceId),
+    },
+    {
+      key: 'group',
+      header: t.admin.users.columns.group,
+      render: (u: AdminUser) => groupName(u.groupId),
+    },
     {
       key: 'status',
       header: t.admin.users.columns.status,
@@ -89,25 +117,34 @@ export function UsersPanel() {
         </TableChip>
       ),
     },
-    { key: 'lastSeen', header: t.admin.users.columns.lastSeen, render: (u: AdminUser) => formatDateTime(u.lastSeenAt) },
+    {
+      key: 'lastSeen',
+      header: t.admin.users.columns.lastSeen,
+      render: (u: AdminUser) => formatDateTime(u.lastSeenAt),
+    },
     {
       key: 'actions',
       header: t.admin.users.columns.actions,
-      render: (u: AdminUser) => (
-        <Cluster gap={2}>
-          <Button size="s" variant="secondary" onClick={() => setDialog({ kind: 'edit', user: u })}>
-            {t.common.edit}
-          </Button>
-          {u.status === 'invited' && (
-            <Button size="s" variant="secondary" onClick={() => reissue(u)}>
-              {t.admin.users.reissue}
+      render: (u: AdminUser) =>
+        !canManageRole(actorRole, u.role) ? null : (
+          <Cluster gap={2}>
+            <Button
+              size="s"
+              variant="secondary"
+              onClick={() => setDialog({ kind: 'edit', user: u })}
+            >
+              {t.common.edit}
             </Button>
-          )}
-          <Button size="s" variant="ghost" onClick={() => setDialog({ kind: 'delete', user: u })}>
-            {t.common.delete}
-          </Button>
-        </Cluster>
-      ),
+            {u.status === 'invited' && (
+              <Button size="s" variant="secondary" onClick={() => reissue(u)}>
+                {t.admin.users.reissue}
+              </Button>
+            )}
+            <Button size="s" variant="ghost" onClick={() => setDialog({ kind: 'delete', user: u })}>
+              {t.common.delete}
+            </Button>
+          </Cluster>
+        ),
     },
   ];
 
@@ -145,6 +182,7 @@ export function UsersPanel() {
 
       {(dialog?.kind === 'create' || dialog?.kind === 'edit') && (
         <UserFormModal
+          actorRole={actorRole}
           user={dialog.kind === 'edit' ? dialog.user : undefined}
           audiences={audiences}
           groups={groups}

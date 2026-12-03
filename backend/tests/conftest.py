@@ -5,13 +5,15 @@ from app.config import Settings
 from app.identity import Identity
 from app.main import create_app
 from app.platform import StubPlatformClient
-from app.repository import NewUser, Role, SqlRepository
+from app.repository import NewUser, Repository, Role, SqlRepository
+from app.repository.files import FileRepository
 from app.repository.sql import Base, make_engine
 
 ADMIN_SUB = "admin-0000"
 EDITOR_SUB = "editor-0001"
 OTHER_EDITOR_SUB = "editor-0002"
-VIEWER_SUB = "viewer-0003"
+USER_SUB = "user-0003"
+SUPER_SUB = "super-0004"
 
 
 class HeaderIdentityProvider:
@@ -21,8 +23,11 @@ class HeaderIdentityProvider:
         return Identity(sub=request.headers["x-test-sub"])
 
 
-@pytest.fixture
-def repository() -> SqlRepository:
+@pytest.fixture(params=["sql", "files"])
+def repository(request, tmp_path_factory) -> Repository:
+    """Каждый тест с хранилищем идёт и на базе, и на файлах."""
+    if request.param == "files":
+        return FileRepository(tmp_path_factory.mktemp("data"))
     engine = make_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     return SqlRepository(engine)
@@ -60,12 +65,12 @@ def _user(repository, sub: str, role: Role, email: str):
 
 @pytest.fixture
 def multi_app(repository, platform):
-    settings = Settings(
-        env="prod", database_url="sqlite:///:memory:", admin_subs=[ADMIN_SUB], static_dir=None
-    )
+    settings = Settings(env="prod", database_url="sqlite:///:memory:", static_dir=None)
+    _user(repository, SUPER_SUB, Role.SUPERUSER, "super@rt.ru")
+    _user(repository, ADMIN_SUB, Role.ADMIN, "admin@rt.ru")
     _user(repository, EDITOR_SUB, Role.EDITOR, "editor1@rt.ru")
     _user(repository, OTHER_EDITOR_SUB, Role.EDITOR, "editor2@rt.ru")
-    _user(repository, VIEWER_SUB, Role.VIEWER, "viewer@rt.ru")
+    _user(repository, USER_SUB, Role.USER, "user@rt.ru")
     return create_app(
         settings,
         repository=repository,

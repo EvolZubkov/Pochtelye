@@ -4,9 +4,9 @@ from app.repository.base import (
     NewSend,
     SenderSummary,
     SendFilter,
+    SendLogStatus,
     SendPage,
     SendRecord,
-    SendStatus,
 )
 from app.repository.convert import as_utc, required_utc
 from app.repository.models import SendLogRow
@@ -20,7 +20,7 @@ def to_record(row: SendLogRow) -> SendRecord:
         sent_at=required_utc(row.sent_at),
         subject=row.subject,
         recipients=tuple(row.recipients),
-        status=SendStatus(row.status),
+        status=SendLogStatus(row.status),
         error_code=row.error_code,
         template_id=row.template_id,
     )
@@ -68,7 +68,7 @@ class SendLogMixin:
             return SendPage(items=tuple(to_record(r) for r in rows), total=total or 0)
 
     def summarize_senders(self, flt: SendFilter) -> tuple[SenderSummary, ...]:
-        failed = func.sum(case((SendLogRow.status == SendStatus.FAILED.value, 1), else_=0))
+        failed = func.sum(case((SendLogRow.status == SendLogStatus.FAILED.value, 1), else_=0))
         with self._sessions() as session:
             rows = session.execute(
                 select(

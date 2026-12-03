@@ -3,24 +3,36 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { createUser, updateUser } from '../../api/admin';
 import type { AdminUser, Audience, Group, UserWithInvite } from '../../api/admin';
+import { assignableRoles } from '../../api/me';
 import type { Role } from '../../api/me';
 import { errorMessage, t } from '../../i18n';
 
-const ROLES: Role[] = ['editor', 'viewer', 'admin'];
-const DEFAULT_ROLE: Role = 'editor';
+const DEFAULT_ROLE: Role = 'user';
 const NO_AUDIENCE = '';
 const NO_GROUP = '';
 
 interface UserFormModalProps {
   /** Пользователь для правки; без него форма создаёт нового. */
   user?: AdminUser;
+  /** Роль того, кто правит: от неё зависит, какие роли можно назначить. */
+  actorRole: Role;
   audiences: Audience[];
   groups: Group[];
   onClose: () => void;
   onSaved: (created?: UserWithInvite) => void;
 }
 
-export function UserFormModal({ user, audiences, groups, onClose, onSaved }: UserFormModalProps) {
+export function UserFormModal({
+  user,
+  actorRole,
+  audiences,
+  groups,
+  onClose,
+  onSaved,
+}: UserFormModalProps) {
+  const assignable = assignableRoles(actorRole);
+  // Роль правимого человека остаётся в списке, даже если назначить её самому нельзя.
+  const roles = user && !assignable.includes(user.role) ? [user.role, ...assignable] : assignable;
   const [email, setEmail] = useState(user?.email ?? '');
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [role, setRole] = useState<Role>(user?.role ?? DEFAULT_ROLE);
@@ -55,7 +67,10 @@ export function UserFormModal({ user, audiences, groups, onClose, onSaved }: Use
 
   const audienceOptions = [
     { value: NO_AUDIENCE, label: t.admin.users.defaultAudience },
-    ...audiences.map((audience) => ({ value: audience.id, label: audience.name })),
+    ...audiences.map((audience) => ({
+      value: audience.id,
+      label: audience.name,
+    })),
   ];
 
   const handleGroupChange = (nextGroupId: string) => {
@@ -67,7 +82,10 @@ export function UserFormModal({ user, audiences, groups, onClose, onSaved }: Use
   const audienceLabel = (id: string) => audiences.find((a) => a.id === id)?.name ?? t.common.none;
   const groupOptions = [
     { value: NO_GROUP, label: t.admin.users.noGroup },
-    ...groups.map((group) => ({ value: group.id, label: `${group.name} (${audienceLabel(group.audienceId)})` })),
+    ...groups.map((group) => ({
+      value: group.id,
+      label: `${group.name} (${audienceLabel(group.audienceId)})`,
+    })),
   ];
 
   return (
@@ -96,7 +114,7 @@ export function UserFormModal({ user, audiences, groups, onClose, onSaved }: Use
           label={t.admin.users.form.role}
           value={role}
           onChange={setRole}
-          options={ROLES.map((value) => ({ value, label: t.roles[value] }))}
+          options={roles.map((value) => ({ value, label: t.roles[value] }))}
           fullWidth
         />
         <Select

@@ -1,5 +1,13 @@
+from app.repository.approvals_base import (
+    Approval,
+    ApprovalBox,
+    ApprovalCounts,
+    ApprovalStatus,
+    NewApproval,
+)
 from app.repository.base import (
     Audience,
+    AudienceScope,
     Group,
     NewGroup,
     NewSend,
@@ -9,9 +17,9 @@ from app.repository.base import (
     Role,
     SenderSummary,
     SendFilter,
+    SendLogStatus,
     SendPage,
     SendRecord,
-    SendStatus,
     Template,
     TemplatePage,
     TemplateScope,
@@ -21,19 +29,46 @@ from app.repository.base import (
     UserStatus,
 )
 from app.repository.errors import DuplicateEmailError
+from app.repository.sends_base import (
+    NewSendJob,
+    Recipient,
+    RecipientStatus,
+    SendJob,
+    SendJobFilter,
+    SendJobPage,
+    SendJobSummary,
+    SendKind,
+    SendStatus,
+    status_of,
+)
 from app.repository.sql import SqlRepository
 
 __all__ = [
+    "Approval",
+    "ApprovalBox",
+    "ApprovalCounts",
+    "ApprovalStatus",
+    "NewApproval",
     "Audience",
+    "AudienceScope",
     "DuplicateEmailError",
     "Group",
     "NewGroup",
     "NewSend",
+    "NewSendJob",
     "NewTemplate",
     "NewUser",
+    "Recipient",
+    "RecipientStatus",
     "Repository",
     "Role",
     "SendFilter",
+    "SendJob",
+    "SendJobFilter",
+    "SendJobPage",
+    "SendJobSummary",
+    "SendKind",
+    "SendLogStatus",
     "SendPage",
     "SendRecord",
     "SendStatus",
@@ -46,4 +81,5 @@ __all__ = [
     "User",
     "UserPage",
     "UserStatus",
+    "status_of",
 ]

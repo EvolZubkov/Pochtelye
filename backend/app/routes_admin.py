@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import Field, StrictBool, StrictInt, field_validator
 
 from app import invites
-from app.deps import get_repository, require_admin
+from app.deps import get_repository, require_manager
 from app.envelope import CamelModel, Envelope, ok
 from app.errors import AppError
 from app.profile_schema import validate_profile
@@ -25,7 +25,7 @@ from app.repository import (
     User,
 )
 
-router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_manager)])
 
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
@@ -67,7 +67,7 @@ class UserDto(CamelModel):
 class UserCreate(CamelModel):
     email: str
     display_name: str | None = Field(default=None, max_length=255)
-    role: Role = Role.EDITOR
+    role: Role = Role.USER
     audience_id: str | None = None
     group_id: str | None = None
 
@@ -131,6 +131,28 @@ def _reconcile_group_audience(repository: Repository, user_id: str, changes: dic
             _group_audience(repository, existing.group_id, changes["audience_id"])
 
 
+def _forbidden_role() -> AppError:
+    return AppError("forbidden_role", "Эту роль вы назначать не можете", 403)
+
+
+def _require_assignable(actor: User, role: Role) -> None:
+    """Суперпользователь назначает любые роли, остальные только ниже своей."""
+    if actor.role != Role.SUPERUSER and role.rank >= actor.role.rank:
+        raise _forbidden_role()
+
+
+def _managed_user(repository: Repository, actor: User, user_id: str) -> User:
+    """Пользователь, которым actor вправе управлять: суперпользователь любым, прочие ниже себя."""
+    target = repository.get_user(user_id)
+    if target is None:
+        raise _user_not_found()
+    if target.id == actor.id:
+        return target
+    if actor.role != Role.SUPERUSER and target.role.rank >= actor.role.rank:
+        raise AppError("forbidden_user", "Этим пользователем вы управлять не можете", 403)
+    return target
+
+
 def _user_not_found() -> AppError:
     return AppError("user_not_found", "Пользователь не найден", 404)
 
@@ -162,7 +184,12 @@ def list_users(
 
 
 @router.post("/users", response_model=Envelope, status_code=201)
-def create_user(body: UserCreate, repository: Repository = Depends(get_repository)) -> dict:
+def create_user(
+    body: UserCreate,
+    actor: User = Depends(require_manager),
+    repository: Repository = Depends(get_repository),
+) -> dict:
+    _require_assignable(actor, body.role)
     _require_audience(repository, body.audience_id)
     audience_id = body.audience_id
     if body.group_id is not None:
@@ -187,16 +214,19 @@ def create_user(body: UserCreate, repository: Repository = Depends(get_repositor
 def update_user(
     user_id: str,
     body: UserUpdate,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_manager),
     repository: Repository = Depends(get_repository),
 ) -> dict:
+    _managed_user(repository, admin, user_id)
     changes = body.model_dump(exclude_unset=True)
     # Роль и почта обязательны: явный null означает «не менять», а не «очистить».
     for required in ("role", "email"):
         if changes.get(required, "") is None:
             changes.pop(required)
-    if user_id == admin.id and changes.get("role", Role.ADMIN) != Role.ADMIN:
-        raise AppError("cannot_modify_self", "Нельзя снять права администратора с себя", 409)
+    if "role" in changes:
+        if user_id == admin.id and changes["role"] != admin.role:
+            raise AppError("cannot_modify_self", "Нельзя изменить свою роль", 409)
+        _require_assignable(admin, Role(changes["role"]))
     _require_audience(repository, changes.get("audience_id"))
     _reconcile_group_audience(repository, user_id, changes)
     try:
@@ -211,21 +241,24 @@ def update_user(
 @router.delete("/users/{user_id}", response_model=Envelope)
 def delete_user(
     user_id: str,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_manager),
     repository: Repository = Depends(get_repository),
 ) -> dict:
     if user_id == admin.id:
         raise AppError("cannot_modify_self", "Нельзя удалить себя", 409)
+    _managed_user(repository, admin, user_id)
     if not repository.delete_user(user_id):
         raise _user_not_found()
     return ok({"id": user_id})
 
 
 @router.post("/users/{user_id}/invite", response_model=Envelope)
-def reissue_invite(user_id: str, repository: Repository = Depends(get_repository)) -> dict:
-    existing = repository.get_user(user_id)
-    if existing is None:
-        raise _user_not_found()
+def reissue_invite(
+    user_id: str,
+    actor: User = Depends(require_manager),
+    repository: Repository = Depends(get_repository),
+) -> dict:
+    existing = _managed_user(repository, actor, user_id)
     if existing.sub:
         raise AppError("already_active", "Пользователь уже вошёл", 409)
     user, code = _issue_invite(repository, user_id)

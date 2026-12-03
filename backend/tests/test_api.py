@@ -30,7 +30,7 @@ def test_dev_me_uses_dev_identity_and_camel_case(dev_client):
     body = dev_client.get("/api/me").json()
 
     assert body["error"] is None
-    assert body["data"]["role"] == "admin"
+    assert body["data"]["role"] == "superuser"
     assert "displayName" in body["data"]
 
 

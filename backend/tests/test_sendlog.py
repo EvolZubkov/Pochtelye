@@ -1,7 +1,7 @@
 import time
 from datetime import UTC, datetime, timedelta
 
-from app.repository import NewSend, SendFilter, SendStatus
+from app.repository import NewSend, SendFilter, SendLogStatus
 from tests.conftest import ADMIN_SUB, EDITOR_SUB
 
 
@@ -9,7 +9,7 @@ def _as(sub):
     return {"x-test-sub": sub}
 
 
-def _send(repository, sender, recipients, status=SendStatus.SENT, subject="Тема"):
+def _send(repository, sender, recipients, status=SendLogStatus.SENT, subject="Тема"):
     return repository.record_send(
         NewSend(
             sender_id=sender.id,
@@ -22,7 +22,7 @@ def _send(repository, sender, recipients, status=SendStatus.SENT, subject="Те�
 
 
 def test_record_and_list_sends_newest_first(repository):
-    user = repository.ensure_admin("a")
+    user = repository.ensure_superuser("a")
     _send(repository, user, ["x@rt.ru"], subject="первое")
     time.sleep(0.02)  # часы Windows грубые: без паузы время записей может совпасть
     _send(repository, user, ["y@rt.ru", "z@rt.ru"], subject="второе")
@@ -35,8 +35,8 @@ def test_record_and_list_sends_newest_first(repository):
 
 
 def test_filters_by_sender_and_dates(repository):
-    one = repository.ensure_admin("a")
-    two = repository.ensure_admin("b")
+    one = repository.ensure_superuser("a")
+    two = repository.ensure_superuser("b")
     _send(repository, one, ["x@rt.ru"])
     _send(repository, two, ["y@rt.ru"])
     now = datetime.now(UTC)
@@ -54,9 +54,9 @@ def test_filters_by_sender_and_dates(repository):
 
 
 def test_summary_counts_messages_recipients_and_failures(repository):
-    user = repository.ensure_admin("a")
+    user = repository.ensure_superuser("a")
     _send(repository, user, ["x@rt.ru", "y@rt.ru"])
-    _send(repository, user, ["z@rt.ru"], status=SendStatus.FAILED)
+    _send(repository, user, ["z@rt.ru"], status=SendLogStatus.FAILED)
 
     [row] = repository.summarize_senders(SendFilter())
 

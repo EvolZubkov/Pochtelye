@@ -722,7 +722,12 @@ const ExchangeModals = (() => {
         }
     }
 
+    // В v3 подключение к почте настраивается в разделе «Настройки» приложения.
     async function openCredentials() {
+        if (window.parent && window.parent !== window) {
+            window.parent.location.hash = '#/settings';
+            return;
+        }
         _open('exchange-credentials-modal');
         _setActiveSettingsTab('exchange');
 
@@ -1221,7 +1226,7 @@ const ExchangeModals = (() => {
     async function openEmail() {
         const status = await _loadCredentialsStatus();
         if (!status.exists) {
-            Toast.info('Сначала настройте подключение к Exchange');
+            Toast.info('Сначала настройте подключение к почте в разделе «Настройки»');
             await openCredentials();
             return;
         }
@@ -1275,7 +1280,7 @@ const ExchangeModals = (() => {
     async function openMeeting() {
         const status = await _loadCredentialsStatus();
         if (!status.exists) {
-            Toast.info('Сначала настройте подключение к Exchange');
+            Toast.info('Сначала настройте подключение к почте в разделе «Настройки»');
             await openCredentials();
             return;
         }
@@ -1342,9 +1347,12 @@ const ExchangeModals = (() => {
 
     /** Самодостаточная копия блоков холста для последующей правки письма. */
     async function copyBlocksForLater() {
-        // В пользовательской версии панели «Запланированные» нет.
-        if (typeof UserAppState !== 'undefined' || typeof AppState === 'undefined') return null;
-        const blocks = JSON.parse(JSON.stringify(AppState.blocks || []));
+        // Блоки нужны, чтобы потом изменить отложенное письмо («Мои отправки» → «Изменить»).
+        const state = typeof UserAppState !== 'undefined'
+            ? UserAppState
+            : (typeof AppState !== 'undefined' ? AppState : null);
+        if (!state) return null;
+        const blocks = JSON.parse(JSON.stringify(state.blocks || []));
         await _resolveBlockImages(blocks);
         return blocks;
     }
@@ -1360,7 +1368,7 @@ const ExchangeModals = (() => {
         const html = _injectPreamble(generated, comment);
         const blocks = await copyBlocksForLater();
         const reviewFile = review ? await _buildReviewAttachment(subject) : null;
-        return { html_body: html, blocks, comment, attachments: reviewFile ? [reviewFile] : [] };
+        return { html_body: html, blocks, comment, review: Boolean(review), attachments: reviewFile ? [reviewFile] : [] };
     }
 
     // ─── Отправка письма ─────────────────────────────────────────────────────

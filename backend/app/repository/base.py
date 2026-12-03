@@ -5,11 +5,37 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
+from app.repository.approvals_base import ApprovalRepository
+from app.repository.sends_base import SendJobRepository
+
 
 class Role(StrEnum):
+    SUPERUSER = "superuser"  # назначается только в базе (python -m app.make_superuser)
     ADMIN = "admin"
     EDITOR = "editor"
-    VIEWER = "viewer"
+    USER = "user"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "Role | None":
+        # Роль «наблюдатель» убрана: в старых записях (файловое хранилище) это обычный пользователь.
+        return cls.USER if value == "viewer" else None
+
+    @property
+    def rank(self) -> int:
+        return ROLE_RANK[self]
+
+    @property
+    def can_build(self) -> bool:
+        """Режим конструктора и создание общих шаблонов: редактор и выше."""
+        return self.rank >= ROLE_RANK[Role.EDITOR]
+
+    @property
+    def is_manager(self) -> bool:
+        """Управляет людьми, аудиториями, группами и видит все отправки."""
+        return self in (Role.SUPERUSER, Role.ADMIN)
+
+
+ROLE_RANK = {Role.USER: 1, Role.EDITOR: 2, Role.ADMIN: 3, Role.SUPERUSER: 4}
 
 
 class UserStatus(StrEnum):
@@ -58,8 +84,8 @@ class UserRepository(Protocol):
 
     def list_users(self, page: int, limit: int, search: str | None = None) -> UserPage: ...
 
-    def ensure_admin(self, sub: str) -> User:
-        """Идемпотентно заводит администратора из настроек (ADMIN_SUBS, dev-пользователь)."""
+    def ensure_superuser(self, sub: str) -> User:
+        """Идемпотентно заводит суперпользователя dev-режима (в проде он назначается в базе)."""
         ...
 
     def create_user(self, new: NewUser) -> User:
@@ -91,6 +117,10 @@ class UserRepository(Protocol):
         ...
 
     def touch_last_seen(self, user_id: str, now: datetime) -> None: ...
+
+    def get_user_labels(self, user_ids: list[str]) -> dict[str, str]:
+        """Имя (или почта) по id, включая удалённых; без них id пропускается."""
+        ...
 
     def count_users_by_audience(self, audience_id: str) -> int: ...
 
@@ -190,11 +220,13 @@ class TemplateSummary:
     preview: str | None
     created_at: datetime
     updated_at: datetime
+    # Аудитории, которым виден общий шаблон; пусто: всем.
+    audience_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Template(TemplateSummary):
-    blocks: tuple[dict, ...]
+    blocks: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -205,6 +237,17 @@ class NewTemplate:
     category: str
     blocks: tuple[dict, ...]
     preview: str | None = None
+    audience_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class AudienceScope:
+    """Чьими глазами смотрят общие шаблоны: видны без привязки и привязанные к этой аудитории."""
+
+    audience_id: str | None
+
+    def sees(self, audience_ids: tuple[str, ...]) -> bool:
+        return not audience_ids or self.audience_id in audience_ids
 
 
 @dataclass(frozen=True)
@@ -221,10 +264,12 @@ class TemplateRepository(Protocol):
         limit: int,
         scope: TemplateScope | None = None,
         shared_categories: frozenset[str] | None = None,
+        audience_scope: AudienceScope | None = None,
     ) -> TemplatePage:
         """Общие шаблоны и личные шаблоны viewer_sub; чужие личные не видны.
 
-        shared_categories ограничивает только общие шаблоны (None: без ограничения).
+        shared_categories и audience_scope ограничивают только общие шаблоны
+        (None: без ограничения).
         """
         ...
 
@@ -233,7 +278,7 @@ class TemplateRepository(Protocol):
     def create_template(self, new: NewTemplate) -> Template: ...
 
     def update_template(self, template_id: str, changes: dict) -> Template | None:
-        """changes: name, category, blocks, preview. Прочие ключи игнорируются."""
+        """changes: name, category, blocks, preview, audience_ids. Прочие ключи игнорируются."""
         ...
 
     def delete_template(self, template_id: str) -> bool:
@@ -241,7 +286,7 @@ class TemplateRepository(Protocol):
         ...
 
 
-class SendStatus(StrEnum):
+class SendLogStatus(StrEnum):
     SENT = "sent"
     FAILED = "failed"
 
@@ -252,7 +297,7 @@ class NewSend:
     sender_email: str | None
     subject: str
     recipients: tuple[str, ...]
-    status: SendStatus
+    status: SendLogStatus
     error_code: str | None = None
     template_id: str | None = None
 
@@ -265,7 +310,7 @@ class SendRecord:
     sent_at: datetime
     subject: str
     recipients: tuple[str, ...]
-    status: SendStatus
+    status: SendLogStatus
     error_code: str | None
     template_id: str | None
 
@@ -309,6 +354,8 @@ class Repository(
     GroupRepository,
     TemplateRepository,
     SendLogRepository,
+    SendJobRepository,
+    ApprovalRepository,
     Protocol,
 ):
     """Полное хранилище приложения."""
