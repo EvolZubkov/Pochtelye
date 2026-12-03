@@ -15,7 +15,7 @@ from pydantic import AwareDatetime
 
 from app import send_rules
 from app.access import Access, get_access
-from app.deps import get_current_user, get_repository, require_admin
+from app.deps import get_current_user, get_repository, require_manager
 from app.envelope import Envelope, ok
 from app.errors import AppError
 from app.repository import (
@@ -23,7 +23,6 @@ from app.repository import (
     Recipient,
     RecipientStatus,
     Repository,
-    Role,
     SendJob,
     SendJobFilter,
     SendKind,
@@ -34,7 +33,7 @@ from app.send_schemas import SendChanges, SendCreate, detail_dto, summary_dto
 
 log = structlog.get_logger()
 router = APIRouter(prefix="/api/sends")
-admin_router = APIRouter(prefix="/api/admin/sends", dependencies=[Depends(require_admin)])
+admin_router = APIRouter(prefix="/api/admin/sends", dependencies=[Depends(require_manager)])
 
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
@@ -100,7 +99,7 @@ def _not_found() -> AppError:
 def _visible(repository: Repository, user: User, job_id: str) -> SendJob:
     """Чужая отправка для не-администратора неотличима от несуществующей."""
     job = repository.get_send_job(job_id)
-    if job is None or (job.sender_id != user.id and user.role != Role.ADMIN):
+    if job is None or (job.sender_id != user.id and not user.role.is_manager):
         raise _not_found()
     return job
 
@@ -137,7 +136,7 @@ def create_send(
     repository: Repository = Depends(get_repository),
 ) -> dict:
     features = access.profile.get("features") or {}
-    if user.role != Role.ADMIN and features.get(KIND_FEATURES[body.kind]) is False:
+    if not user.role.is_manager and features.get(KIND_FEATURES[body.kind]) is False:
         raise AppError("forbidden", "Этот тип отправки вам недоступен", 403)
     job = repository.create_send_job(
         NewSendJob(
@@ -212,7 +211,7 @@ def list_all_sends(
     date_from: Annotated[AwareDatetime | None, Query(alias="dateFrom")] = None,
     date_to: Annotated[AwareDatetime | None, Query(alias="dateTo")] = None,
     query: Annotated[str, Query(max_length=MAX_QUERY_LENGTH)] = "",
-    user: User = Depends(require_admin),
+    user: User = Depends(require_manager),
     repository: Repository = Depends(get_repository),
 ) -> dict:
     flt = SendJobFilter(sender_id, date_from, date_to, query)

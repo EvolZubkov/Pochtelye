@@ -83,11 +83,21 @@ def _text_claim(claims: dict, key: str) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
 
 
+DEV_AS_COOKIE = "dev_as_sub"
+DEV_AS_PREFIX = "dev-as-"
+
+
 class DevIdentityProvider:
-    """Заглушка для локальной разработки без платформы."""
+    """Заглушка для локальной разработки без платформы.
+
+    Кука dev_as_sub (её ставит /api/dev/as) переключает на тестового пользователя нужной роли.
+    """
 
     def __init__(self, sub: str) -> None:
         self._identity = Identity(sub=sub)
 
     def identify(self, request: Request) -> Identity:
+        as_sub = request.cookies.get(DEV_AS_COOKIE, "")
+        if as_sub.startswith(DEV_AS_PREFIX) and len(as_sub) <= MAX_SUB_LENGTH:
+            return Identity(sub=as_sub)
         return self._identity

@@ -17,7 +17,7 @@ from fastapi import Depends
 from app.config import Settings
 from app.deps import get_current_user, get_repository, get_settings
 from app.editor_resources import load_editor_profile
-from app.repository import Group, Repository, Role, User
+from app.repository import Group, Repository, User
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,7 @@ def resolve_access(user: User, repository: Repository, settings: Settings) -> Ac
 
 
 def _visible_categories(user: User, group: Group | None) -> frozenset[str] | None:
-    if user.role == Role.ADMIN:
+    if user.role.is_manager:
         return None
     if user.group_id and group is None:
         # Группу удалили, а назначение осталось: безопаснее ничего не показывать.

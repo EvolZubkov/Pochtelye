@@ -77,8 +77,12 @@ describe('editor bridge: administrator tools', () => {
     expect(await editorMode('/editor/admin.html', meWith('admin'))).toBe('admin');
   });
 
-  it.each(['editor', 'user'])('keeps them off for the %s role', async (role) => {
-    expect(await editorMode('/editor/admin.html', meWith(role))).toBe('user');
+  it('keeps them off for the user role', async () => {
+    expect(await editorMode('/editor/admin.html', meWith('user'))).toBe('user');
+  });
+
+  it.each(['editor', 'admin', 'superuser'])('turns them on for the %s role', async (role) => {
+    expect(await editorMode('/editor/admin.html', meWith(role))).toBe('admin');
   });
 
   it('keeps them off in the letter editor', async () => {

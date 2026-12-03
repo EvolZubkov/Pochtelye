@@ -5,7 +5,8 @@
 
 Создаёт пару RSA-ключей в backend/.dev/*.key (в .gitignore) и печатает:
 - переменные окружения для запуска приложения в прод-режиме с проверкой подписи;
-- JWT для каждой почты (первая почта становится администратором по sub).
+- JWT для каждой почты (первая почта должна быть заведена суперпользователем:
+  python -m app.make_superuser <почта>, затем её токен привяжется по почте).
 Токены кладите в заголовок `jwt` (расширение ModHeader или curl).
 """
 
@@ -50,12 +51,11 @@ def main(emails: list[str]) -> None:
         .decode()
     )
     one_line = public.strip().replace("\n", "\\n")
-    admin_sub = sub_for(emails[0])
 
     print("# 1. Окружение бэкенда (PowerShell):")
     print('$env:ENV = ""')
     print(f"$env:JWT_PUBLIC_KEY = '{one_line}'")
-    print(f"$env:ADMIN_SUBS = '[\"{admin_sub}\"]'")
+    print(f"# 2. Суперпользователь (один раз): python -m app.make_superuser {emails[0]}")
     print()
     now = int(time.time())
     for index, email in enumerate(emails):
@@ -67,11 +67,11 @@ def main(emails: list[str]) -> None:
             "exp": now + TOKEN_TTL_SECONDS,
         }
         token = jwt.encode(claims, key, algorithm="RS256")
-        role = "администратор" if index == 0 else "по приглашению (заведите в админке)"
+        role = "суперпользователь" if index == 0 else "по приглашению (заведите в админке)"
         print(f"# {email}: {role}\n{token}\n")
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        sys.exit("Укажите хотя бы одну почту: первая станет администратором")
+        sys.exit("Укажите хотя бы одну почту: первая станет суперпользователем")
     main(sys.argv[1:])

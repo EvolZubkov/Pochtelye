@@ -59,7 +59,7 @@ def seed_demo_sends(repository: Repository, settings: Settings) -> int:
     if existing.total:
         return 0
 
-    me = repository.ensure_admin(settings.dev_user_sub)
+    me = repository.ensure_superuser(settings.dev_user_sub)
     others = [u for u in repository.list_users(1, 50).items if u.id != me.id][:OTHER_AUTHORS]
     authors = [me, *others]
     now = datetime.now(UTC)

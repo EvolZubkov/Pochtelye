@@ -1,4 +1,4 @@
-from tests.conftest import ADMIN_SUB, EDITOR_SUB
+from tests.conftest import ADMIN_SUB, EDITOR_SUB, SUPER_SUB, USER_SUB
 
 
 def _as(sub):
@@ -21,13 +21,13 @@ def test_non_admin_cannot_use_admin_api(multi_client):
 
 
 def test_admin_creates_invited_user_and_gets_one_time_code(multi_client):
-    response = _create(multi_client, "Ivan@RT.ru", displayName="Иван", role="viewer")
+    response = _create(multi_client, "Ivan@RT.ru", displayName="Иван", role="user")
 
     data = response.json()["data"]
     assert response.status_code == 201
     assert data["user"]["email"] == "ivan@rt.ru"
     assert data["user"]["status"] == "invited"
-    assert data["user"]["role"] == "viewer"
+    assert data["user"]["role"] == "user"
     assert len(data["inviteCode"]) == 19  # XXXX-XXXX-XXXX-XXXX
 
 
@@ -76,19 +76,20 @@ def test_update_user_role_and_audience(multi_client):
 
     response = multi_client.patch(
         f"/api/admin/users/{user_id}",
-        json={"role": "admin", "audienceId": audience_id, "displayName": "Анна"},
+        json={"role": "editor", "audienceId": audience_id, "displayName": "Анна"},
         headers=_as(ADMIN_SUB),
     )
 
     data = response.json()["data"]
-    assert (data["role"], data["audienceId"], data["displayName"]) == ("admin", audience_id, "Анна")
+    expected = ("editor", audience_id, "Анна")
+    assert (data["role"], data["audienceId"], data["displayName"]) == expected
 
 
 def test_admin_cannot_demote_or_delete_self(multi_client):
     admin_id = _my_id(multi_client, ADMIN_SUB)
 
     demote = multi_client.patch(
-        f"/api/admin/users/{admin_id}", json={"role": "viewer"}, headers=_as(ADMIN_SUB)
+        f"/api/admin/users/{admin_id}", json={"role": "user"}, headers=_as(ADMIN_SUB)
     )
     delete = multi_client.delete(f"/api/admin/users/{admin_id}", headers=_as(ADMIN_SUB))
 
@@ -99,7 +100,7 @@ def test_admin_cannot_demote_or_delete_self(multi_client):
 
 def test_update_and_delete_unknown_user_is_404(multi_client):
     patch = multi_client.patch(
-        "/api/admin/users/nope", json={"role": "viewer"}, headers=_as(ADMIN_SUB)
+        "/api/admin/users/nope", json={"role": "user"}, headers=_as(ADMIN_SUB)
     )
     delete = multi_client.delete("/api/admin/users/nope", headers=_as(ADMIN_SUB))
 
@@ -154,6 +155,95 @@ def test_null_role_or_email_is_ignored_not_a_server_error(multi_client):
 
     data = response.json()["data"]
     assert response.status_code == 200
-    assert data["role"] == "editor"
+    assert data["role"] == "user"
     assert data["email"] == "new@rt.ru"
     assert data["displayName"] == "Имя"
+
+
+def _role_of(client, user_id):
+    users = client.get("/api/admin/users?limit=200", headers=_as(SUPER_SUB)).json()["data"]
+    return next(u["role"] for u in users if u["id"] == user_id)
+
+
+def test_admin_creates_only_editors_and_users(multi_client):
+    assert _create(multi_client, "e@rt.ru", role="editor").status_code == 201
+    assert _create(multi_client, "u@rt.ru", role="user").status_code == 201
+    for role in ("admin", "superuser"):
+        response = _create(multi_client, f"{role}@rt.ru", role=role)
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "forbidden_role"
+
+
+def test_superuser_creates_any_role(multi_client):
+    for role in ("superuser", "admin", "editor", "user"):
+        response = multi_client.post(
+            "/api/admin/users", json={"email": f"new-{role}@rt.ru", "role": role},
+            headers=_as(SUPER_SUB),
+        )
+        assert response.status_code == 201
+
+
+def test_admin_cannot_promote_to_admin_or_touch_equal_or_higher(multi_client):
+    editor_id = _my_id(multi_client, EDITOR_SUB)
+    admin_id = _my_id(multi_client, ADMIN_SUB)
+    super_id = _my_id(multi_client, SUPER_SUB)
+
+    promote = multi_client.patch(
+        f"/api/admin/users/{editor_id}", json={"role": "admin"}, headers=_as(ADMIN_SUB)
+    )
+    block_super = multi_client.delete(f"/api/admin/users/{super_id}", headers=_as(ADMIN_SUB))
+    edit_super = multi_client.patch(
+        f"/api/admin/users/{super_id}", json={"displayName": "x"}, headers=_as(ADMIN_SUB)
+    )
+
+    assert promote.status_code == 403
+    assert promote.json()["error"]["code"] == "forbidden_role"
+    assert block_super.status_code == 403
+    assert edit_super.json()["error"]["code"] == "forbidden_user"
+    assert _role_of(multi_client, editor_id) == "editor"
+    assert admin_id
+
+
+def test_admin_changes_and_blocks_lower_roles(multi_client):
+    user_id = _my_id(multi_client, USER_SUB)
+    editor_id = _my_id(multi_client, EDITOR_SUB)
+
+    change = multi_client.patch(
+        f"/api/admin/users/{user_id}", json={"role": "editor"}, headers=_as(ADMIN_SUB)
+    )
+    block = multi_client.delete(f"/api/admin/users/{editor_id}", headers=_as(ADMIN_SUB))
+
+    assert change.status_code == 200
+    assert block.status_code == 200
+
+
+def test_superuser_manages_admins_but_not_own_role(multi_client):
+    admin_id = _my_id(multi_client, ADMIN_SUB)
+    super_id = _my_id(multi_client, SUPER_SUB)
+
+    demote_admin = multi_client.patch(
+        f"/api/admin/users/{admin_id}", json={"role": "editor"}, headers=_as(SUPER_SUB)
+    )
+    demote_self = multi_client.patch(
+        f"/api/admin/users/{super_id}", json={"role": "admin"}, headers=_as(SUPER_SUB)
+    )
+    delete_self = multi_client.delete(f"/api/admin/users/{super_id}", headers=_as(SUPER_SUB))
+
+    assert demote_admin.status_code == 200
+    assert demote_self.status_code == 409
+    assert delete_self.status_code == 409
+
+
+def test_admin_cannot_reissue_invite_for_higher_role(multi_client):
+    invited = multi_client.post(
+        "/api/admin/users", json={"email": "s2@rt.ru", "role": "superuser"}, headers=_as(SUPER_SUB)
+    ).json()["data"]["user"]["id"]
+
+    response = multi_client.post(f"/api/admin/users/{invited}/invite", headers=_as(ADMIN_SUB))
+
+    assert response.status_code == 403
+
+
+def test_editor_and_user_cannot_use_admin_api(multi_client):
+    for sub in (EDITOR_SUB, USER_SUB):
+        assert multi_client.get("/api/admin/users", headers=_as(sub)).status_code == 403

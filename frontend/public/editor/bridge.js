@@ -134,7 +134,8 @@
     async function editorMode() {
         if (!String(window.location.pathname).endsWith('/admin.html')) return 'user';
         const { response, body } = await v3('/api/me');
-        const isAdmin = response.ok && body && body.data && body.data.role === 'admin';
+        const role = response.ok && body && body.data ? body.data.role : null;
+        const isAdmin = Boolean(role) && role !== 'user';
         return isAdmin ? 'admin' : 'user';
     }
 

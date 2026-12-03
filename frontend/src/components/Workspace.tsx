@@ -51,7 +51,7 @@ const PAGES: Record<PageRoute, (context: PageContext) => ReactNode> = {
   ),
   settings: ({ user }) => <Settings user={user} />,
   'all-sends': () => <AllSends />,
-  users: () => <UsersPanel />,
+  users: ({ user }) => <UsersPanel actorRole={user.role} />,
   groups: () => <GroupsPanel />,
   audiences: () => <AudiencesPanel />,
 };

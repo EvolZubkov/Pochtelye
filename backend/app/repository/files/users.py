@@ -70,12 +70,12 @@ class UsersFiles:
         )
 
     @locked
-    def ensure_admin(self, sub: str) -> User:
+    def ensure_superuser(self, sub: str) -> User:
         user = self.get_user_by_sub(sub) or self.create_user(
-            NewUser(email=None, role=Role.ADMIN, sub=sub)
+            NewUser(email=None, role=Role.SUPERUSER, sub=sub)
         )
-        if user.role != Role.ADMIN:
-            user = self.update_user(user.id, {"role": Role.ADMIN}) or user
+        if user.role != Role.SUPERUSER:
+            user = self.update_user(user.id, {"role": Role.SUPERUSER}) or user
         return user
 
     @locked

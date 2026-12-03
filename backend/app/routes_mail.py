@@ -34,7 +34,6 @@ from app.repository import (
     Recipient,
     RecipientStatus,
     Repository,
-    Role,
     SendJob,
     SendKind,
     SendStatus,
@@ -169,7 +168,7 @@ def _guarded(limiter: FailureLimiter, user: User, call: Callable[[], T]) -> T:
 
 def _require_function(user: User, access: Access, kind: SendKind) -> None:
     features = access.profile.get("features") or {}
-    if user.role != Role.ADMIN and features.get(KIND_FEATURES[kind]) is False:
+    if not user.role.is_manager and features.get(KIND_FEATURES[kind]) is False:
         raise AppError("forbidden", "Этот тип отправки вам недоступен", 403)
 
 

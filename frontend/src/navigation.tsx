@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { canBuild, isManager } from './api/me';
 import type { Me } from './api/me';
 import type { Route } from './hooks/useHashRoute';
 import { t } from './i18n';
@@ -45,13 +46,16 @@ function items(routes: readonly Route[]): SidebarGroup['items'] {
 
 /** Разделы администратора скрыты от остальных; настоящее право на них проверяет API. */
 export function menuFor(role: Me['role']): SidebarGroup[] {
+  if (!isManager(role)) {
+    return [{ items: items(canBuild(role) ? [...USER_ROUTES, 'builder'] : USER_ROUTES) }];
+  }
   const user: SidebarGroup = { items: items(USER_ROUTES) };
-  if (role !== 'admin') return [user];
   return [user, { title: t.nav.adminGroup, items: items(ADMIN_ROUTES) }];
 }
 
 export function visibleRoute(route: Route, role: Me['role']): Route {
-  return ADMIN_ROUTES.includes(route) && role !== 'admin' ? 'home' : route;
+  if (route === 'builder') return canBuild(role) ? route : 'home';
+  return ADMIN_ROUTES.includes(route) && !isManager(role) ? 'home' : route;
 }
 
 export const isFullWidth = (route: Route): boolean => FULL_WIDTH_ROUTES.includes(route);

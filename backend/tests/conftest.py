@@ -12,7 +12,8 @@ from app.repository.sql import Base, make_engine
 ADMIN_SUB = "admin-0000"
 EDITOR_SUB = "editor-0001"
 OTHER_EDITOR_SUB = "editor-0002"
-VIEWER_SUB = "viewer-0003"
+USER_SUB = "user-0003"
+SUPER_SUB = "super-0004"
 
 
 class HeaderIdentityProvider:
@@ -64,12 +65,12 @@ def _user(repository, sub: str, role: Role, email: str):
 
 @pytest.fixture
 def multi_app(repository, platform):
-    settings = Settings(
-        env="prod", database_url="sqlite:///:memory:", admin_subs=[ADMIN_SUB], static_dir=None
-    )
+    settings = Settings(env="prod", database_url="sqlite:///:memory:", static_dir=None)
+    _user(repository, SUPER_SUB, Role.SUPERUSER, "super@rt.ru")
+    _user(repository, ADMIN_SUB, Role.ADMIN, "admin@rt.ru")
     _user(repository, EDITOR_SUB, Role.EDITOR, "editor1@rt.ru")
     _user(repository, OTHER_EDITOR_SUB, Role.EDITOR, "editor2@rt.ru")
-    _user(repository, VIEWER_SUB, Role.VIEWER, "viewer@rt.ru")
+    _user(repository, USER_SUB, Role.USER, "user@rt.ru")
     return create_app(
         settings,
         repository=repository,

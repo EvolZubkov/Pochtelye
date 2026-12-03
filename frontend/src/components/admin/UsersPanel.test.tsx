@@ -28,7 +28,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('UsersPanel', () => {
   it('lists users with role, audience, status and last seen', async () => {
-    render(<UsersPanel />);
+    render(<UsersPanel actorRole="admin" />);
 
     expect(await screen.findByText('anna@rt.ru')).toBeInTheDocument();
     expect(screen.getByText('Ждёт входа')).toBeInTheDocument();
@@ -40,7 +40,7 @@ describe('UsersPanel', () => {
   it('shows the empty state', async () => {
     vi.spyOn(adminApi, 'fetchUsers').mockResolvedValue({ items: [], total: 0 });
 
-    render(<UsersPanel />);
+    render(<UsersPanel actorRole="admin" />);
 
     expect(await screen.findByText('Пользователей не найдено')).toBeInTheDocument();
   });
@@ -48,7 +48,7 @@ describe('UsersPanel', () => {
   it('shows a localized error banner when loading fails', async () => {
     vi.spyOn(adminApi, 'fetchUsers').mockRejectedValue(new ApiError('forbidden', 'x', 403));
 
-    render(<UsersPanel />);
+    render(<UsersPanel actorRole="admin" />);
 
     expect(await screen.findByText('Недостаточно прав.')).toBeInTheDocument();
   });
@@ -58,7 +58,7 @@ describe('UsersPanel', () => {
     const createUser = vi
       .spyOn(adminApi, 'createUser')
       .mockResolvedValue({ user: created, inviteCode: 'ABCD-EFGH-JKMN-PQRS' });
-    render(<UsersPanel />);
+    render(<UsersPanel actorRole="admin" />);
     await screen.findByText('anna@rt.ru');
 
     await userEvent.click(screen.getByRole('button', { name: 'Добавить пользователя' }));
@@ -69,7 +69,7 @@ describe('UsersPanel', () => {
     expect(createUser).toHaveBeenCalledWith({
       email: 'ivan@rt.ru',
       displayName: null,
-      role: 'editor',
+      role: 'user',
       audienceId: null,
       groupId: null,
     });
@@ -78,7 +78,7 @@ describe('UsersPanel', () => {
 
   it('shows a server error inside the form and keeps it open', async () => {
     vi.spyOn(adminApi, 'createUser').mockRejectedValue(new ApiError('email_taken', 'x', 409));
-    render(<UsersPanel />);
+    render(<UsersPanel actorRole="admin" />);
     await screen.findByText('anna@rt.ru');
 
     await userEvent.click(screen.getByRole('button', { name: 'Добавить пользователя' }));
@@ -93,7 +93,7 @@ describe('UsersPanel', () => {
     const reissue = vi
       .spyOn(adminApi, 'reissueInvite')
       .mockResolvedValue({ user: invited, inviteCode: 'WXYZ-2345-6789-ABCD' });
-    render(<UsersPanel />);
+    render(<UsersPanel actorRole="admin" />);
     await screen.findByText('new@rt.ru');
 
     expect(screen.getAllByRole('button', { name: 'Новый код' })).toHaveLength(1);
@@ -105,7 +105,7 @@ describe('UsersPanel', () => {
 
   it('asks for confirmation before deleting and then reloads', async () => {
     const remove = vi.spyOn(adminApi, 'deleteUser').mockResolvedValue({ id: 'u-1' });
-    render(<UsersPanel />);
+    render(<UsersPanel actorRole="admin" />);
     await screen.findByText('anna@rt.ru');
 
     await userEvent.click(screen.getAllByRole('button', { name: 'Удалить' })[0]);
@@ -119,18 +119,18 @@ describe('UsersPanel', () => {
 
   it('shows the delete error inside the confirmation (e.g. deleting yourself)', async () => {
     vi.spyOn(adminApi, 'deleteUser').mockRejectedValue(new ApiError('cannot_modify_self', 'x', 409));
-    render(<UsersPanel />);
+    render(<UsersPanel actorRole="admin" />);
     await screen.findByText('anna@rt.ru');
 
     await userEvent.click(screen.getAllByRole('button', { name: 'Удалить' })[0]);
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }));
 
-    expect(await within(dialog).findByText('Нельзя изменить или удалить самого себя.')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Нельзя изменить роль или удалить самого себя.')).toBeInTheDocument();
   });
 
   it('searches with a debounce and returns to the first page', async () => {
-    render(<UsersPanel />);
+    render(<UsersPanel actorRole="admin" />);
     await screen.findByText('anna@rt.ru');
 
     await userEvent.type(screen.getByRole('searchbox', { name: 'Поиск' }), 'ann');

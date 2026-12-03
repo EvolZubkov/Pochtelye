@@ -6,7 +6,7 @@ from app.config import Settings
 from app.errors import AppError
 from app.identity import Identity, IdentityProvider
 from app.ratelimit import FailureLimiter
-from app.repository import Repository, Role, User
+from app.repository import Repository, User
 
 LAST_SEEN_REFRESH = timedelta(minutes=5)
 
@@ -39,8 +39,8 @@ def get_current_user(
     settings: Settings = Depends(get_settings),
 ) -> User:
     """Пользователя заводит админ; чужой sub без приглашения доступа не получает."""
-    if settings.is_admin_sub(identity.sub):
-        user = repository.ensure_admin(identity.sub)
+    if settings.is_dev_user(identity.sub):
+        user = repository.ensure_superuser(identity.sub)
     else:
         user = repository.get_user_by_sub(identity.sub)
         if user is None and identity.verified and identity.login:
@@ -56,7 +56,7 @@ def get_current_user(
     return user
 
 
-def require_admin(user: User = Depends(get_current_user)) -> User:
-    if user.role != Role.ADMIN:
+def require_manager(user: User = Depends(get_current_user)) -> User:
+    if not user.role.is_manager:
         raise AppError("forbidden", "Недостаточно прав", 403)
     return user

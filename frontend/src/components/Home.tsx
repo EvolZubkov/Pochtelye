@@ -9,6 +9,7 @@ import {
   Skeleton,
   Stack,
 } from '@universityrt/ui-kit';
+import { canBuild } from '../api/me';
 import type { Me } from '../api/me';
 import { fetchTemplates } from '../api/templates';
 import type { TemplateSummary } from '../api/templates';
@@ -39,7 +40,7 @@ export function Home({ user, onOpen, onNavigate }: HomeProps) {
           </p>
           <Cluster gap={3}>
             <Button onClick={() => onNavigate('templates')}>{t.home.chooseTemplate}</Button>
-            {user.role === 'admin' && (
+            {canBuild(user.role) && (
               <Button variant="secondary" onClick={() => onNavigate('builder')}>
                 {t.home.newTemplate}
               </Button>

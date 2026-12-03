@@ -9,9 +9,32 @@ from app.repository.sends_base import SendJobRepository
 
 
 class Role(StrEnum):
+    SUPERUSER = "superuser"  # назначается только в базе (python -m app.make_superuser)
     ADMIN = "admin"
     EDITOR = "editor"
-    VIEWER = "viewer"
+    USER = "user"
+
+    @classmethod
+    def _missing_(cls, value: object) -> "Role | None":
+        # Роль «наблюдатель» убрана: в старых записях (файловое хранилище) это обычный пользователь.
+        return cls.USER if value == "viewer" else None
+
+    @property
+    def rank(self) -> int:
+        return ROLE_RANK[self]
+
+    @property
+    def can_build(self) -> bool:
+        """Режим конструктора и создание общих шаблонов: редактор и выше."""
+        return self.rank >= ROLE_RANK[Role.EDITOR]
+
+    @property
+    def is_manager(self) -> bool:
+        """Управляет людьми, аудиториями, группами и видит все отправки."""
+        return self in (Role.SUPERUSER, Role.ADMIN)
+
+
+ROLE_RANK = {Role.USER: 1, Role.EDITOR: 2, Role.ADMIN: 3, Role.SUPERUSER: 4}
 
 
 class UserStatus(StrEnum):
@@ -60,8 +83,8 @@ class UserRepository(Protocol):
 
     def list_users(self, page: int, limit: int, search: str | None = None) -> UserPage: ...
 
-    def ensure_admin(self, sub: str) -> User:
-        """Идемпотентно заводит администратора из настроек (ADMIN_SUBS, dev-пользователь)."""
+    def ensure_superuser(self, sub: str) -> User:
+        """Идемпотентно заводит суперпользователя dev-режима (в проде он назначается в базе)."""
         ...
 
     def create_user(self, new: NewUser) -> User:

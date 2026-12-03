@@ -21,6 +21,7 @@ import { ConfirmModal } from './ConfirmModal';
 import { TemplateFormModal } from './TemplateFormModal';
 import { TemplateGrid } from './TemplateGrid';
 import type { TemplateAction } from './TemplateGrid';
+import { canBuild } from '../api/me';
 import { TemplatePreviewModal } from './TemplatePreviewModal';
 
 interface TemplatesProps {
@@ -112,7 +113,7 @@ export function Templates({ user, onOpen }: TemplatesProps) {
           mode={dialog.action}
           template={dialog.template}
           categories={categoriesOf(items).filter(Boolean)}
-          canShare={user.role === 'admin'}
+          canShare={canBuild(user.role)}
           onClose={close}
           onSaved={done}
         />

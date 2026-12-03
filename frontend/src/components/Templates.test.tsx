@@ -31,8 +31,8 @@ const load = (items: TemplateSummary[] = ITEMS) =>
 const names = () => screen.queryAllByRole('heading', { level: 3 }).map((node) => node.textContent);
 
 const ADMIN = { role: 'admin', sub: 'admin' } as const;
-const AUTHOR = { role: 'editor', sub: 'u' } as const;
-const VIEWER = { role: 'viewer', sub: 'u' } as const;
+const AUTHOR = { role: 'user', sub: 'u' } as const;
+const USER = { role: 'user', sub: 'v' } as const;
 
 const renderLoaded = async (user: ComponentProps<typeof Templates>['user'] = ADMIN) => {
   render(<Templates user={user} onOpen={vi.fn()} />);
@@ -147,7 +147,7 @@ describe('Templates: actions', () => {
   it.each([
     ['administrator', ADMIN, ['Приглашение', 'Акция'], ['Мой отчёт']],
     ['author', AUTHOR, ['Мой отчёт'], ['Приглашение', 'Акция']],
-    ['viewer', VIEWER, [], ['Приглашение', 'Мой отчёт', 'Акция']],
+    ['user', USER, [], ['Приглашение', 'Мой отчёт', 'Акция']],
   ])('offers changes to the %s only where the server allows them', async (_, user, own, others) => {
     load();
 
@@ -162,7 +162,7 @@ describe('Templates: actions', () => {
       expect(button(`Удалить: ${name}`)).not.toBeInTheDocument();
     }
     expect(button('Предпросмотр: Акция')).toBeInTheDocument();
-    expect(button('Копировать: Акция') !== null).toBe(user.role !== 'viewer');
+    expect(button('Копировать: Акция')).toBeInTheDocument();
   });
 
   it('previews a template without opening it', async () => {

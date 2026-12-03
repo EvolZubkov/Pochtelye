@@ -1,16 +1,15 @@
 """Правила доступа к шаблонам.
 
-- viewer: читает общие шаблоны и свои личные, ничего не меняет.
+- user: читает общие шаблоны, правит их под себя в личных копиях.
 - Группа может ограничить видимые категории общих шаблонов (см. access.py).
-- editor: создаёт и меняет только свои личные шаблоны.
-- admin: дополнительно управляет общими шаблонами и видит их все на запись.
+- editor: режим конструктора, создаёт общие шаблоны и правит свои; шаблоны своей аудитории
+  появятся вместе с их привязкой к аудитории.
+- admin и superuser: управляют общими шаблонами и видят их все на запись.
 """
 
 from app.errors import AppError
-from app.repository import Role, TemplateScope, User
+from app.repository import TemplateScope, User
 from app.repository.base import TemplateSummary
-
-_CAN_CREATE_PERSONAL = {Role.EDITOR, Role.ADMIN}
 
 
 def can_read_template(
@@ -27,14 +26,15 @@ def can_read_template(
 
 def can_create_template(user: User, scope: TemplateScope) -> bool:
     if scope == TemplateScope.SHARED:
-        return user.role == Role.ADMIN
-    return user.role in _CAN_CREATE_PERSONAL
+        return user.role.can_build
+    return True
 
 
 def can_modify_template(user: User, template: TemplateSummary) -> bool:
     if template.scope == TemplateScope.SHARED:
-        return user.role == Role.ADMIN
-    return template.owner_sub == user.sub and user.role in _CAN_CREATE_PERSONAL
+        # Редактор правит свои общие шаблоны; чужие и шаблоны аудитории появятся с их привязкой.
+        return user.role.is_manager or (user.role.can_build and template.owner_sub == user.sub)
+    return template.owner_sub == user.sub
 
 
 def require(allowed: bool, message: str = "Недостаточно прав") -> None:

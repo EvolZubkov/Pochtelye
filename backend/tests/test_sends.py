@@ -13,7 +13,7 @@ from app.repository import (
     SendStatus,
 )
 from app.seed_demo_sends import seed_demo_sends
-from tests.conftest import ADMIN_SUB, EDITOR_SUB, OTHER_EDITOR_SUB, VIEWER_SUB
+from tests.conftest import ADMIN_SUB, EDITOR_SUB, OTHER_EDITOR_SUB, USER_SUB
 
 SOON = datetime.now(UTC) + timedelta(days=1)
 ALL = tuple(SendStatus)
@@ -203,7 +203,7 @@ def test_author_retries_a_failed_send(multi_client, repository):
 @pytest.mark.parametrize(
     ("method", "suffix"), [("get", ""), ("patch", ""), ("post", "/cancel"), ("post", "/retry")]
 )
-@pytest.mark.parametrize("sub", [OTHER_EDITOR_SUB, VIEWER_SUB])
+@pytest.mark.parametrize("sub", [OTHER_EDITOR_SUB, USER_SUB])
 def test_strangers_cannot_tell_a_send_exists(multi_client, method, suffix, sub):
     created = _create(multi_client)
     kwargs = {"json": {"subject": "x"}} if method == "patch" else {}

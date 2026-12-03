@@ -38,7 +38,7 @@ const queue = [
   sendItem({ id: 'c', status: 'sending', subject: 'Уже уходит' }),
 ];
 
-const show = (role: Me['role'] = 'editor') => {
+const show = (role: Me['role'] = 'user') => {
   const handlers = { onOpen: vi.fn(), onNavigate: vi.fn() };
   render(<Home user={user(role)} {...handlers} />);
   return handlers;

@@ -1,6 +1,6 @@
 import pytest
 
-from tests.conftest import ADMIN_SUB, EDITOR_SUB, OTHER_EDITOR_SUB, VIEWER_SUB
+from tests.conftest import ADMIN_SUB, EDITOR_SUB, OTHER_EDITOR_SUB, USER_SUB
 
 BLOCKS = [{"id": 1, "type": "text"}]
 
@@ -25,16 +25,34 @@ def test_editor_creates_personal_template_in_camel_case(multi_client):
     assert "createdAt" in data
 
 
-def test_viewer_cannot_create(multi_client):
-    response = _create(multi_client, VIEWER_SUB)
+def test_user_creates_personal_but_not_shared(multi_client):
+    personal = _create(multi_client, USER_SUB)
+    shared = _create(multi_client, USER_SUB, scope="shared")
 
-    assert response.status_code == 403
-    assert response.json()["error"]["code"] == "forbidden"
+    assert personal.status_code == 201
+    assert shared.status_code == 403
+    assert shared.json()["error"]["code"] == "forbidden"
 
 
-def test_only_admin_creates_shared(multi_client):
-    assert _create(multi_client, EDITOR_SUB, scope="shared").status_code == 403
+def test_editor_and_above_create_shared_but_user_does_not(multi_client):
+    assert _create(multi_client, USER_SUB, scope="shared").status_code == 403
+    assert _create(multi_client, EDITOR_SUB, scope="shared").status_code == 201
     assert _create(multi_client, ADMIN_SUB, scope="shared").status_code == 201
+
+
+def test_editor_changes_only_own_shared_templates(multi_client):
+    own = _create(multi_client, EDITOR_SUB, scope="shared").json()["data"]["id"]
+    foreign = _create(multi_client, OTHER_EDITOR_SUB, scope="shared").json()["data"]["id"]
+
+    mine = multi_client.patch(f"/api/templates/{own}", json={"name": "x"}, headers=_as(EDITOR_SUB))
+    other = multi_client.patch(
+        f"/api/templates/{foreign}", json={"name": "x"}, headers=_as(EDITOR_SUB)
+    )
+    removed = multi_client.delete(f"/api/templates/{own}", headers=_as(EDITOR_SUB))
+
+    assert mine.status_code == 200
+    assert other.status_code == 403
+    assert removed.status_code == 200
 
 
 def test_personal_template_is_hidden_from_others(multi_client):
@@ -140,20 +158,24 @@ def test_create_validates_input(multi_client, body):
     assert response.json()["error"]["code"] == "validation_error"
 
 
-def test_bootstrap_admin_is_created_on_first_request(multi_client, repository):
-    me = multi_client.get("/api/me", headers=_as(ADMIN_SUB)).json()
+def test_dev_user_is_superuser_created_on_first_request(dev_client, repository):
+    me = dev_client.get("/api/me").json()
 
-    assert me["data"]["role"] == "admin"
-    assert repository.get_user_by_sub(ADMIN_SUB) is not None
+    assert me["data"]["role"] == "superuser"
+    assert repository.list_users(1, 10).total == 1
 
 
-def test_bootstrap_admin_is_repromoted_if_demoted(multi_client, repository):
-    admin = repository.ensure_admin(ADMIN_SUB)
-    repository.update_user(admin.id, {"role": "viewer"})
+def test_dev_user_is_repromoted_if_demoted(dev_client, repository):
+    me = dev_client.get("/api/me").json()["data"]
+    repository.update_user(me["id"], {"role": "user"})
 
-    me = multi_client.get("/api/me", headers=_as(ADMIN_SUB)).json()
+    assert dev_client.get("/api/me").json()["data"]["role"] == "superuser"
 
-    assert me["data"]["role"] == "admin"
+
+def test_unknown_sub_gets_no_access_in_prod(multi_client):
+    response = multi_client.get("/api/me", headers=_as("stranger"))
+
+    assert response.status_code == 403
 
 
 def test_update_and_delete_unknown_template_is_404(multi_client):

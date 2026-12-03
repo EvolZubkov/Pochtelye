@@ -77,7 +77,19 @@ describe('App sidebar', () => {
     [...USER_ITEMS, ...ADMIN_ITEMS].forEach((name) => expect(menuItem(name)).toBeInTheDocument());
   });
 
-  it.each(['editor', 'viewer'] as const)('offers a %s only the user sections', async (role) => {
+  it('adds the builder to the editor menu but no administration', async () => {
+    signIn('editor');
+
+    render(<App />);
+
+    expect(await screen.findByRole('button', { name: 'Мои отправки' })).toBeInTheDocument();
+    expect(menuItem('Конструктор')).toBeInTheDocument();
+    ['Все отправки', 'Пользователи', 'Группы', 'Аудитории'].forEach((name) =>
+      expect(menuItem(name)).not.toBeInTheDocument(),
+    );
+  });
+
+  it.each(['user'] as const)('offers a %s only the user sections', async (role) => {
     signIn(role);
 
     render(<App />);
@@ -164,7 +176,7 @@ describe('App editor', () => {
   });
 
   it('hides the builder from non-admins and falls back to home', async () => {
-    signIn('editor', '#/builder');
+    signIn('user', '#/builder');
 
     render(<App />);
 
