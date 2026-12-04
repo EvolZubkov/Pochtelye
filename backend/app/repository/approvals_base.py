@@ -11,6 +11,7 @@ class ApprovalStatus(StrEnum):
     REVISION = "revision"  # вернули на доработку: тот же запрос можно отправить снова
     APPROVED = "approved"
     REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"  # просящий отозвал запрос
 
 
 class ApprovalBox(StrEnum):
@@ -84,6 +85,11 @@ class ApprovalRepository(Protocol):
 
     def reopen_approval(self, approval_id: str, message: str) -> Approval | None:
         """Доработанное снова ждёт решения; None, если запрос не на доработке."""
+        ...
+
+    def withdraw_approval(self, approval_id: str, now: datetime) -> Approval | None:
+        """Отзывает ждущий или возвращённый на доработку запрос; None, если он уже закрыт.
+        Отозванное не считается новым ответом."""
         ...
 
     def has_pending_approval(self, template_id: str, approver_id: str) -> bool: ...

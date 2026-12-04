@@ -86,7 +86,9 @@ describe('UsersPanel', () => {
     await userEvent.type(within(dialog).getByLabelText(/Рабочая почта/), 'anna@rt.ru');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
 
-    expect(await within(dialog).findByText('Пользователь с такой почтой уже есть.')).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText('Пользователь с такой почтой уже есть.'),
+    ).toBeInTheDocument();
   });
 
   it('reissues an invite only for invited users', async () => {
@@ -118,7 +120,9 @@ describe('UsersPanel', () => {
   });
 
   it('shows the delete error inside the confirmation (e.g. deleting yourself)', async () => {
-    vi.spyOn(adminApi, 'deleteUser').mockRejectedValue(new ApiError('cannot_modify_self', 'x', 409));
+    vi.spyOn(adminApi, 'deleteUser').mockRejectedValue(
+      new ApiError('cannot_modify_self', 'x', 409),
+    );
     render(<UsersPanel actorRole="admin" />);
     await screen.findByText('anna@rt.ru');
 
@@ -126,7 +130,9 @@ describe('UsersPanel', () => {
     const dialog = await screen.findByRole('dialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }));
 
-    expect(await within(dialog).findByText('Нельзя изменить роль или удалить самого себя.')).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText('Нельзя изменить роль или удалить самого себя.'),
+    ).toBeInTheDocument();
   });
 
   it('searches with a debounce and returns to the first page', async () => {
@@ -136,5 +142,31 @@ describe('UsersPanel', () => {
     await userEvent.type(screen.getByRole('searchbox', { name: 'Поиск' }), 'ann');
 
     await waitFor(() => expect(adminApi.fetchUsers).toHaveBeenLastCalledWith(1, 'ann'));
+  });
+});
+
+describe('UsersPanel: bound mail login', () => {
+  it('offers to release it only for users who have one and asks first', async () => {
+    const reset = vi.spyOn(adminApi, 'resetMailLogin').mockResolvedValue(adminUser());
+    vi.spyOn(adminApi, 'fetchUsers').mockResolvedValue({
+      items: [
+        adminUser({ id: 'u-1', email: 'a@rt.ru', mailLoginBound: true }),
+        adminUser({ id: 'u-2', email: 'b@rt.ru' }),
+      ],
+      total: 2,
+    });
+    vi.spyOn(adminApi, 'fetchAudiences').mockResolvedValue([]);
+    vi.spyOn(adminApi, 'fetchGroups').mockResolvedValue([]);
+    render(<UsersPanel actorRole="admin" />);
+
+    const buttons = await screen.findAllByRole('button', { name: 'Сбросить логин почты' });
+    expect(buttons).toHaveLength(1);
+    await userEvent.click(buttons[0]);
+    expect(reset).not.toHaveBeenCalled();
+    await userEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Сбросить логин почты' }),
+    );
+
+    expect(reset).toHaveBeenCalledWith('u-1');
   });
 });

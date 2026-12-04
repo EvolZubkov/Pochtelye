@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
 
+from app.body_limit import BodyLimitMiddleware
 from app.config import Settings
 from app.editor_resources import RESOURCE_DIRS, load_editor_profile
 from app.errors import register_error_handlers
@@ -23,11 +24,13 @@ from app.routes_admin import router as admin_router
 from app.routes_approvals import router as approvals_router
 from app.routes_dev import router as dev_router
 from app.routes_editor import router as editor_router
+from app.routes_mail import MailLimiter
 from app.routes_mail import router as mail_router
 from app.routes_mail_scheduled import router as mail_scheduled_router
 from app.routes_sends import admin_router as admin_sends_router
 from app.routes_sends import router as sends_router
 from app.routes_templates import router as templates_router
+from app.security_headers import SecurityHeadersMiddleware
 
 log = structlog.get_logger()
 
@@ -88,13 +91,15 @@ def create_app(
     app.state.settings = settings
     app.state.repository = repository
     app.state.activation_limiter = FailureLimiter()
-    app.state.mail_limiter = FailureLimiter(max_failures=MAIL_MAX_WRONG_PASSWORDS)
+    app.state.mail_limiter = MailLimiter(repository, max_failures=MAIL_MAX_WRONG_PASSWORDS)
     if sender is None:
         configure_exchange(settings.exchange_ca_file)
         sender = ExchangeSender()
     app.state.sender = sender
     app.state.identity_provider = identity_provider or _build_identity_provider(settings)
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, allow_docs=settings.is_dev)
     register_error_handlers(app)
     app.include_router(router)
     app.include_router(templates_router)

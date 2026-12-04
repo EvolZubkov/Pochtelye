@@ -6,7 +6,14 @@
 from datetime import datetime
 
 from app.errors import AppError
-from app.repository import Recipient, RecipientStatus, SendJob, SendJobSummary, SendStatus
+from app.repository import (
+    Recipient,
+    RecipientStatus,
+    SendJob,
+    SendJobSummary,
+    SendKind,
+    SendStatus,
+)
 
 _RECIPIENTS_OPEN = (SendStatus.SCHEDULED, SendStatus.SENDING)
 
@@ -23,8 +30,14 @@ def can_cancel(job: SendJobSummary) -> bool:
     return job.pending_count > 0
 
 
+def has_edit(job: SendJobSummary) -> bool:
+    """Встречи после отправки живут в календаре: из приложения их не меняют."""
+    return job.kind != SendKind.MEETING
+
+
 def can_retry(job: SendJobSummary) -> bool:
-    return job.status == SendStatus.FAILED
+    # Письма и встречи повторить нечем: приложение не хранит ни пароль, ни отправленный текст.
+    return job.status == SendStatus.FAILED and job.kind == SendKind.BULK
 
 
 def _reject(code: str) -> AppError:

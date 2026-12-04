@@ -93,7 +93,12 @@
         return (result.body && result.body.error && result.body.error.message) || 'Ошибка сервера';
     }
 
+    // Версия (updatedAt) каждого шаблона, которую видел редактор: правка уходит только поверх неё,
+    // чтобы сохранение не затёрло то, что успел изменить другой человек.
+    const knownVersions = new Map();
+
     function toLegacy(t) {
+        if (t.updatedAt) knownVersions.set(t.id, t.updatedAt);
         return {
             id: t.id,
             name: t.name,
@@ -152,7 +157,10 @@
         mail_recipient_not_found: 'Получатель не найден в адресной книге. Укажите адрес целиком.',
         mail_server_not_allowed: 'Этот сервер почты не разрешён.',
         too_many_attempts: 'Слишком много неверных паролей. Подождите 15 минут.',
+        mail_login_mismatch: 'К вашему профилю привязан другой логин почты. Если логин изменился, обратитесь к администратору.',
+        mail_busy: 'Предыдущие действия с почтой ещё выполняются. Повторите через несколько секунд.',
         mail_failed: 'Не удалось отправить. Повторите позже.',
+        mail_meeting_bcc: 'У приглашения на встречу нет скрытой копии: перенесите эти адреса в «Кому» или уберите.',
         mail_scheduled_gone: 'Письма уже нет в «Исходящих»: оно ушло или удалено в почте.',
         not_scheduled: 'Письмо уже не ждёт отправки.',
         send_not_found: 'Отправка не найдена.',
@@ -478,8 +486,11 @@
     }
 
     async function patchTemplate(id, changes) {
-        const result = await v3(`/api/templates/${encodeURIComponent(id)}`, jsonRequest('PATCH', changes));
+        const expected = knownVersions.get(id);
+        const payload = expected ? { ...changes, expectedUpdatedAt: expected } : changes;
+        const result = await v3(`/api/templates/${encodeURIComponent(id)}`, jsonRequest('PATCH', payload));
         if (!result.response.ok) return failure(errorMessage(result), result.response.status);
+        if (result.body.data && result.body.data.updatedAt) knownVersions.set(id, result.body.data.updatedAt);
         return json({ success: true });
     }
 
@@ -562,6 +573,11 @@
         }
         const approval = found.body.data;
         await window.openTemplate(approval.templateId, 'personal');
+        // openTemplate сам гасит ошибки: без этой проверки панель сохранила бы в шаблон пустой холст.
+        if (UserAppState.currentTemplateRef?.id !== approval.templateId) {
+            Toast.error('Не удалось открыть шаблон на согласовании');
+            return backToApprovals();
+        }
         const reviewer = approval.status === 'pending' && approval.approverId === me.body.data.id;
         window.ApprovalPanel.start(approval, reviewer, backToApprovals, {
             author: approval.requesterId === me.body.data.id,
@@ -624,15 +640,9 @@
     // экран, которого здесь нет), поэтому рисуем сами: письмо в скрытой рамке и снимок верха.
     const THUMB = { width: 300, height: 400, email: 600, capture: 800 };
 
-    async function emailHtmlOf(blocks) {
-        const original = AppState.blocks;
-        try {
-            AppState.blocks = JSON.parse(JSON.stringify(blocks));
-            return await generateEmailHTML({ previewTheme: 'light' });
-        } finally {
-            AppState.blocks = original;
-        }
-    }
+    // Блоки передаются прямо генератору: холст конструктора не подменяется.
+    const emailHtmlOf = (blocks) =>
+        generateEmailHTML({ previewTheme: 'light', blocks: JSON.parse(JSON.stringify(blocks)) });
 
     async function makeThumbnail(blocks) {
         if (!blocks?.length || typeof html2canvas !== 'function' || typeof generateEmailHTML !== 'function') {
@@ -640,6 +650,8 @@
         }
         const frame = document.createElement('iframe');
         frame.style.cssText = `position:fixed;left:-9999px;top:0;width:${THUMB.email}px;height:${THUMB.capture}px;border:0`;
+        // Письмо рисуется без права выполнять скрипты: даже пропущенный очисткой код не сработает.
+        frame.setAttribute('sandbox', 'allow-same-origin');
         try {
             const html = await emailHtmlOf(blocks);
             document.body.appendChild(frame);
@@ -672,13 +684,19 @@
         }
     }
 
+    // Панель согласования сохраняет правки вместе с новой миниатюрой.
+    window.pochtelyeThumbnail = makeThumbnail;
+
     // editor/index.html?thumbnail=<id>: дорисовать миниатюру шаблону, у которого её нет
     // (страница «Шаблоны» открывает это в скрытой рамке).
     async function backfillThumbnail(id) {
         const path = `/api/templates/${encodeURIComponent(id)}`;
         const found = await v3(path);
         const preview = found.response.ok ? await makeThumbnail(found.body.data.blocks) : null;
-        const saved = preview ? await v3(path, jsonRequest('PATCH', { preview })) : null;
+        const version = found.response.ok ? found.body.data.updatedAt : undefined;
+        const saved = preview
+            ? await v3(path, jsonRequest('PATCH', { preview, expectedUpdatedAt: version }))
+            : null;
         window.parent.postMessage(
             { type: 'pochtelye-thumbnail', id, saved: Boolean(saved?.response.ok) },
             window.location.origin,

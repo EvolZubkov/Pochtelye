@@ -6,6 +6,8 @@
 """
 
 from collections import Counter, defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -14,12 +16,14 @@ import structlog
 from fastapi import APIRouter, Depends
 from pydantic import Field
 
+from app.access import Access, get_access
+from app.block_sanitizer import clean_blocks
 from app.config import Settings
 from app.deps import get_current_user, get_repository, get_settings
 from app.envelope import CamelModel, Envelope, ok
 from app.errors import AppError
+from app.inflight import letters_in_flight
 from app.mail import MailCredentials, ScheduledChanges, SenderBackend
-from app.ratelimit import FailureLimiter
 from app.repository import (
     Recipient,
     RecipientStatus,
@@ -35,14 +39,17 @@ from app.routes_mail import (
     Address,
     AttachmentRequest,
     ConnectionRequest,
+    MailLimiter,
     _clean,
     _credentials,
     _decoded,
     _guarded,
     _moment,
+    _require_function,
     cancel_record,
     get_mail_limiter,
     get_sender,
+    mark_recipients,
     reconcile_gone,
 )
 
@@ -107,6 +114,12 @@ def _own_scheduled_letter(repository: Repository, user: User, job_id: str) -> Se
     return job
 
 
+def _refuse_while_sending(job_id: str | None) -> None:
+    """Письмо прямо сейчас уходит или заменяется: ответить «отменено» было бы неправдой."""
+    if job_id and job_id in letters_in_flight:
+        raise AppError("mail_busy", "Письмо сейчас обрабатывается, повторите через минуту", 429)
+
+
 def _own_record(repository: Repository, user: User, job_id: str | None) -> SendJob | None:
     """Запись своего ещё не ушедшего письма; для остальных (письма из v2, чужие) None."""
     job = repository.get_send_job(job_id) if job_id else None
@@ -124,7 +137,7 @@ def refresh_scheduled(
     settings: Settings = Depends(get_settings),
     repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     """Сверяет свои отложенные письма с «Исходящими»: ушедшие и убранные вручную меняют статус."""
     page = repository.list_send_jobs(
@@ -142,7 +155,9 @@ def refresh_scheduled(
         credentials = _credentials(body.connection, settings, mailbox)
         ids = tuple(job.id for job in jobs)
         try:
-            present = _guarded(limiter, user, partial(sender.waiting, credentials, ids))
+            present = _guarded(
+                limiter, user, credentials, partial(sender.waiting, credentials, ids)
+            )
         except AppError:
             if mailbox == own:
                 raise
@@ -173,17 +188,18 @@ def cancel_scheduled(
     settings: Settings = Depends(get_settings),
     repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     """Убирает письмо из «Исходящих» и только потом отменяет запись."""
     job = _own_scheduled_letter(repository, user, job_id)
     credentials = _credentials(body.connection, settings, job.from_address)
     now = datetime.now(UTC)
     try:
-        _guarded(limiter, user, lambda: sender.cancel_scheduled(credentials, job.id))
+        _guarded(limiter, user, credentials, lambda: sender.cancel_scheduled(credentials, job.id))
     except AppError as error:
         if error.code != "mail_scheduled_gone":
             raise
+        _refuse_while_sending(job.id)
         changed = reconcile_gone(repository, job.id, user.id, now)  # письма уже нет в почте
     else:
         changed = cancel_record(repository, job.id, user.id, now)
@@ -221,10 +237,10 @@ def list_panel(
     settings: Settings = Depends(get_settings),
     repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     credentials = _panel_credentials(body, settings)
-    rows = _guarded(limiter, user, partial(sender.list_scheduled, credentials))
+    rows = _guarded(limiter, user, credentials, partial(sender.list_scheduled, credentials))
     _sync_with_mailbox(repository, user, credentials.email, {row["scheduleId"] for row in rows})
     return ok(rows)
 
@@ -236,14 +252,17 @@ def cancel_panel_item(
     settings: Settings = Depends(get_settings),
     repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     credentials = _panel_credentials(body, settings)
     now = datetime.now(UTC)
     try:
-        schedule_id = _guarded(limiter, user, partial(sender.cancel_item, credentials, body.id))
+        schedule_id = _guarded(
+            limiter, user, credentials, partial(sender.cancel_item, credentials, body.id)
+        )
     except AppError as error:
         if error.code == "mail_scheduled_gone" and _own_record(repository, user, body.schedule_id):
+            _refuse_while_sending(body.schedule_id)
             reconcile_gone(repository, body.schedule_id or "", user.id, now)
         raise
     if _own_record(repository, user, schedule_id):
@@ -281,20 +300,50 @@ def _sync_record(repository: Repository, record: SendJob | None, changes: Schedu
     )
 
 
+@contextmanager
+def _replacing(repository: Repository, user: User, job_id: str | None) -> Iterator[SendJob | None]:
+    """Замена письма в «Исходящих»: пока она идёт, сверка не считает письмо пропавшим, а если
+    старое убрано и новое не ушло, запись становится неудачной, иначе потом значилась бы
+    отправленной."""
+    record = _own_record(repository, user, job_id)
+    with letters_in_flight.hold(record.id if record else None):
+        try:
+            yield record
+        except AppError as error:
+            if record and error.code == "mail_replace_unsent":
+                mark_recipients(repository, record, RecipientStatus.FAILED, error.code)
+            raise
+
+
 @router.post("/scheduled/update", response_model=Envelope)
 def update_panel_item(
     body: UpdateRequest,
     user: User = Depends(get_current_user),
+    access: Access = Depends(get_access),
     settings: Settings = Depends(get_settings),
     repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
+    _require_function(user, access, SendKind.LETTER)
     changes = _changes(body)
     credentials = _panel_credentials(body, settings)
-    _guarded(limiter, user, partial(sender.update_scheduled, credentials, body.id, changes))
-    _sync_record(repository, _own_record(repository, user, body.schedule_id), changes)
-    log.info("mail_updated", send_id=body.schedule_id)
+    # Номер отправки берём из самого письма в Exchange, а не из слов браузера: иначе чужую
+    # запись можно было бы подменить своими данными.
+    rows = _guarded(limiter, user, credentials, partial(sender.list_scheduled, credentials))
+    row = next((r for r in rows if r["id"] == body.id), None)
+    if row is None:
+        raise AppError("mail_scheduled_gone", "Письма уже нет в «Исходящих»", 409)
+    schedule_id = row.get("scheduleId")
+    with _replacing(repository, user, schedule_id) as record:
+        _guarded(
+            limiter,
+            user,
+            credentials,
+            partial(sender.update_scheduled, credentials, body.id, changes),
+        )
+        _sync_record(repository, record, changes)
+    log.info("mail_updated", send_id=schedule_id)
     return ok({})
 
 
@@ -305,12 +354,12 @@ def _row_of(
     repository: Repository,
     user: User,
     sender: SenderBackend,
-    limiter: FailureLimiter,
+    limiter: MailLimiter,
     credentials: MailCredentials,
     job: SendJob,
 ) -> dict:
     """Письмо записи в «Исходящих»; если его там уже нет, запись получает итоговый статус."""
-    rows = _guarded(limiter, user, partial(sender.list_scheduled, credentials))
+    rows = _guarded(limiter, user, credentials, partial(sender.list_scheduled, credentials))
     row = next((r for r in rows if r["scheduleId"] == job.id), None)
     if row is None:
         reconcile_gone(repository, job.id, user.id, datetime.now(UTC))
@@ -326,7 +375,7 @@ def scheduled_of_send(
     settings: Settings = Depends(get_settings),
     repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     """Письмо из «Исходящих» (тема, получатели по полям, время) для формы изменения."""
     job = _own_scheduled_letter(repository, user, job_id)
@@ -340,18 +389,26 @@ def update_send(
     job_id: str,
     body: ChangesRequest,
     user: User = Depends(get_current_user),
+    access: Access = Depends(get_access),
     settings: Settings = Depends(get_settings),
     repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     """Меняет тему, получателей и время отложенного письма."""
+    _require_function(user, access, SendKind.LETTER)
     job = _own_scheduled_letter(repository, user, job_id)
     changes = _changes(body)
     credentials = _credentials(body.connection, settings, job.from_address)
     row = _row_of(repository, user, sender, limiter, credentials, job)
-    _guarded(limiter, user, partial(sender.update_scheduled, credentials, row["id"], changes))
-    _sync_record(repository, job, changes)
+    with _replacing(repository, user, job.id):
+        _guarded(
+            limiter,
+            user,
+            credentials,
+            partial(sender.update_scheduled, credentials, row["id"], changes),
+        )
+        _sync_record(repository, job, changes)
     log.info("mail_updated", send_id=job.id)
     return ok({})
 
@@ -362,33 +419,41 @@ def read_panel_source(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     """Блоки и комментарий письма из служебной папки ящика автора, чтобы изменить текст."""
     credentials = _panel_credentials(body, settings)
-    source = _guarded(limiter, user, partial(sender.read_source, credentials, body.schedule_id))
+    source = _guarded(
+        limiter, user, credentials, partial(sender.read_source, credentials, body.schedule_id)
+    )
     if source is None or not source.get("blocks"):
         raise AppError("source_not_found", "Исходник письма не найден", 404)
-    return ok(source)
+    # Исходник лежит в ящике, куда мог писать и другой делегат: чистим так же, как шаблоны.
+    return ok({**source, "blocks": clean_blocks(list(source["blocks"]))})
 
 
 @router.post("/scheduled/body", response_model=Envelope)
 def replace_panel_body(
     body: BodyRequest,
     user: User = Depends(get_current_user),
+    access: Access = Depends(get_access),
     settings: Settings = Depends(get_settings),
+    repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
+    _require_function(user, access, SendKind.LETTER)
     credentials = _panel_credentials(body, settings)
     attachments = _decoded(body.attachments)
     source = {"blocks": body.blocks, "comment": body.comment, "review": body.review}
-    _guarded(
-        limiter,
-        user,
-        partial(
-            sender.replace_body, credentials, body.schedule_id, body.html_body, attachments, source
-        ),
+    replace = partial(
+        sender.replace_body, credentials, body.schedule_id, body.html_body, attachments, source
     )
+    # Письмо ищем в «Исходящих» ящика: номер отправки из запроса одним не подтверждается.
+    rows = _guarded(limiter, user, credentials, partial(sender.list_scheduled, credentials))
+    if not any(r.get("scheduleId") == body.schedule_id for r in rows):
+        raise AppError("mail_scheduled_gone", "Письма уже нет в «Исходящих»", 409)
+    with _replacing(repository, user, body.schedule_id):
+        _guarded(limiter, user, credentials, replace)
     log.info("mail_body_replaced", send_id=body.schedule_id)
     return ok({})

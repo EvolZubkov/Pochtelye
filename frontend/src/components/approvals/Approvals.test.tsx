@@ -121,3 +121,18 @@ describe('ApprovalRequestModal', () => {
     expect(onSent).toHaveBeenCalled();
   });
 });
+
+describe('Approvals: withdrawing', () => {
+  it('withdraws an own request only after confirmation', async () => {
+    const withdraw = vi.spyOn(api, 'withdrawApproval').mockResolvedValue(ITEM);
+    show();
+    await userEvent.click(await screen.findByText('Мои запросы'));
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Отозвать' }));
+    expect(withdraw).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Отозвать' }));
+
+    expect(withdraw).toHaveBeenCalledWith('a1');
+  });
+});

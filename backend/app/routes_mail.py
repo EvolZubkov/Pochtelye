@@ -6,6 +6,7 @@
 
 import base64
 import binascii
+import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Annotated, Any, TypeVar
@@ -20,6 +21,7 @@ from app.config import Settings
 from app.deps import get_current_user, get_repository, get_settings
 from app.envelope import CamelModel, Envelope, ok
 from app.errors import AppError
+from app.inflight import letters_in_flight
 from app.mail import (
     Attachment,
     Letter,
@@ -28,7 +30,7 @@ from app.mail import (
     Meeting,
     SenderBackend,
 )
-from app.ratelimit import FailureLimiter
+from app.ratelimit import Attempt, FailureLimiter
 from app.repository import (
     NewSendJob,
     Recipient,
@@ -120,11 +122,19 @@ class SuggestRequest(CamelModel):
     query: str = Field(max_length=MAX_SUGGEST_CHARS)
 
 
+class MailLimiter(FailureLimiter):
+    """Счётчик неверных паролей, который знает и хранилище: так он закрепляет логин за человеком."""
+
+    def __init__(self, repository: Repository, **options: Any) -> None:
+        super().__init__(**options)
+        self.repository = repository
+
+
 def get_sender(request: Request) -> SenderBackend:
     return request.app.state.sender
 
 
-def get_mail_limiter(request: Request) -> FailureLimiter:
+def get_mail_limiter(request: Request) -> MailLimiter:
     return request.app.state.mail_limiter
 
 
@@ -147,22 +157,67 @@ def _credentials(
     )
 
 
-def _guarded(limiter: FailureLimiter, user: User, call: Callable[[], T]) -> T:
-    """Неверные пароли подряд блокируют учётную запись в домене: останавливаемся раньше."""
-    if limiter.is_blocked(user.id):
-        raise AppError("too_many_attempts", "Слишком много попыток, попробуйте позже", 429)
+# На пользователя больше, чем на учётную запись почты: у человека бывают и свои опечатки.
+MAX_FAILURES_PER_USER = 6
+
+
+def canonical_login(login: str) -> str:
+    """Один человек под любым написанием: домен\\имя, имя@домен, регистр, «ſ» вместо «s»."""
+    name = unicodedata.normalize("NFKC", login).strip()
+    name = name.rsplit("\\", 1)[-1].split("@", 1)[0]
+    return name.strip().casefold()
+
+
+def _bind_login(repository: Repository, user_id: str, login: str) -> None:
+    """Закрепляет логин, если за это время его не закрепил параллельный запрос. Сбой записи не
+    должен превращать уже выполненное действие с почтой в ошибку."""
     try:
-        result = call()
-    except MailError as error:
-        if error.code == "mail_auth_failed":
-            limiter.record_failure(user.id)
-        log.info("mail_failed", result=error.code)
+        fresh = repository.get_user(user_id)
+        if fresh is not None and fresh.mail_login is None:
+            repository.update_user(user_id, {"mail_login": login})
+    except Exception:
+        log.warning("mail_login_bind_failed")
+
+
+def _guarded(
+    limiter: MailLimiter, user: User, credentials: MailCredentials, call: Callable[[], T]
+) -> T:
+    """Неверные пароли подряд блокируют учётную запись в домене: останавливаемся раньше.
+
+    Логин пользователя закрепляется за ним после первого успешного входа, и чужой логин
+    дальше не проверяется вовсе. Пока он не закреплён, считаются два счётчика. По учётной записи
+    почты (по имени без домена и регистра): сбрасывается только успехом с ней же. По пользователю
+    приложения (против перебора многих записей): успехом не сбрасывается и истекает сам.
+    """
+    login = canonical_login(credentials.login)
+    if user.mail_login is not None and user.mail_login != login:
         raise AppError(
-            error.code,
-            "Не удалось выполнить действие с почтой",
-            STATUS_BY_CODE.get(error.code, 502),
-        ) from None
-    limiter.reset(user.id)
+            "mail_login_mismatch",
+            "К профилю привязан другой логин почты: если он изменился, обратитесь к администратору",
+            403,
+        )
+    account = f"login|{login}"
+    person = f"user|{user.id}"
+    with limiter.attempt((account, None), (person, MAX_FAILURES_PER_USER)) as verdict:
+        if verdict == Attempt.BUSY:
+            raise AppError("mail_busy", "Предыдущие действия с почтой ещё идут", 429)
+        if verdict == Attempt.BLOCKED:
+            raise AppError("too_many_attempts", "Слишком много попыток, попробуйте позже", 429)
+        try:
+            result = call()
+        except MailError as error:
+            if error.code == "mail_auth_failed":
+                limiter.record_failure(account)
+                limiter.record_failure(person)
+            log.info("mail_failed", result=error.code)
+            raise AppError(
+                error.code,
+                "Не удалось выполнить действие с почтой",
+                STATUS_BY_CODE.get(error.code, 502),
+            ) from None
+        limiter.reset(account)
+    if user.mail_login is None:
+        _bind_login(limiter.repository, user.id, login)
     return result
 
 
@@ -185,7 +240,11 @@ def _moment(text: str, utc_offset: float) -> datetime:
 
 def _decoded(items: list[AttachmentRequest]) -> tuple[Attachment, ...]:
     files = []
+    encoded = 0
     for item in items:
+        encoded += len(item.content)
+        if encoded > MAX_ATTACHMENTS_BYTES * 4 // 3 + 4:
+            raise AppError("attachments_too_large", "Вложения слишком большие", 400)
         try:
             content = base64.b64decode(item.content, validate=True)
         except (binascii.Error, ValueError):
@@ -235,7 +294,10 @@ def _record(
 def reconcile_gone(
     repository: Repository, job_id: str, user_id: str, now: datetime
 ) -> SendJob | None:
-    """Письма нет в «Исходящих»: срок пришёл — оно ушло, иначе его убрали из почты вручную."""
+    """Письма нет в «Исходящих»: срок пришёл — оно ушло, иначе его убрали из почты вручную.
+    Письмо, которое сервер прямо сейчас отправляет или заменяет, не трогается."""
+    if job_id in letters_in_flight:
+        return repository.get_send_job(job_id)
 
     def apply(current: SendJob) -> SendJob:
         if current.status != SendStatus.SCHEDULED:
@@ -281,7 +343,7 @@ def _store_source(
     return None
 
 
-def _mark(
+def mark_recipients(
     repository: Repository, job: SendJob, status: RecipientStatus, error: str | None = None
 ) -> None:
     repository.change_send_job(
@@ -294,21 +356,23 @@ def _mark(
 
 def _deliver(
     repository: Repository,
-    limiter: FailureLimiter,
+    limiter: MailLimiter,
     user: User,
     job: SendJob,
+    credentials: MailCredentials,
     send: Callable[[], T],
     done: RecipientStatus | None,
 ) -> T:
     """Отправляет и обновляет запись: сбой помечает получателей, успех — тех, кому письмо
     ушло сразу (отложенное остаётся в очереди до срока)."""
     try:
-        result = _guarded(limiter, user, send)
+        with letters_in_flight.hold(job.id):
+            result = _guarded(limiter, user, credentials, send)
     except AppError as error:
-        _mark(repository, job, RecipientStatus.FAILED, error.code)
+        mark_recipients(repository, job, RecipientStatus.FAILED, error.code)
         raise
     if done is not None:
-        _mark(repository, job, done)
+        mark_recipients(repository, job, done)
     return result
 
 
@@ -318,10 +382,10 @@ def check_connection(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     credentials = _credentials(body, settings)
-    _guarded(limiter, user, lambda: sender.check_connection(credentials))
+    _guarded(limiter, user, credentials, lambda: sender.check_connection(credentials))
     log.info("mail_check", result="ok")
     return ok({"connected": True})
 
@@ -334,7 +398,7 @@ def send_letter(
     settings: Settings = Depends(get_settings),
     repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     _require_function(user, access, SendKind.LETTER)
     credentials = _credentials(body.connection, settings, body.from_address)
@@ -371,6 +435,7 @@ def send_letter(
         limiter,
         user,
         job,
+        credentials,
         lambda: sender.send_letter(credentials, letter),
         None if send_at else RecipientStatus.SENT,
     )
@@ -401,9 +466,15 @@ def send_meeting(
     settings: Settings = Depends(get_settings),
     repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     _require_function(user, access, SendKind.MEETING)
+    if _clean(body.to) and _clean(body.bcc):
+        # Exchange не знает скрытых участников: вместе с «Кому» они молча не получили бы
+        # приглашение, а добавить их к участникам значило бы показать всем.
+        raise AppError(
+            "mail_meeting_bcc", "У приглашения нет скрытой копии: уберите эти адреса", 400
+        )
     credentials = _credentials(body.connection, settings, body.from_address)
     subject, to, cc, bcc = _prepared(body)
     start = _moment(body.start, body.utc_offset)
@@ -436,6 +507,7 @@ def send_meeting(
         limiter,
         user,
         job,
+        credentials,
         lambda: sender.send_meeting(credentials, meeting),
         RecipientStatus.SENT,
     )
@@ -449,11 +521,11 @@ def suggest_recipients(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     sender: SenderBackend = Depends(get_sender),
-    limiter: FailureLimiter = Depends(get_mail_limiter),
+    limiter: MailLimiter = Depends(get_mail_limiter),
 ) -> dict:
     credentials = _credentials(body.connection, settings)
     query = body.query.strip()
     if len(query) < MIN_SUGGEST_CHARS:
         return ok([])
-    found = _guarded(limiter, user, lambda: sender.suggest(credentials, query))
+    found = _guarded(limiter, user, credentials, lambda: sender.suggest(credentials, query))
     return ok([{"name": item.name, "email": item.email} for item in found])

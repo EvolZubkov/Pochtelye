@@ -642,7 +642,7 @@ function renderUserButton(block) {
             <div class="editable-button" 
                  data-block-id="${block.id}" 
                  style="text-align:${s.align || 'center'}; cursor:pointer;">
-                <img src="${s.renderedButton}" ${width} ${height} style="display:inline-block;" alt="${s.text || 'Кнопка'}">
+                <img src="${s.renderedButton}" ${width} ${height} style="display:inline-block;" alt="${TextSanitizer.escapeHTML(s.text || 'Кнопка')}">
             </div>
         `;
     }
@@ -984,7 +984,8 @@ function formatTextForEditing(text) {
     // Line breaks
     html = html.replace(/\n/g, '<br>');
 
-    return html;
+    // Текст пункта мог прийти из чужого шаблона: в поле ввода попадает только белый список.
+    return TextSanitizer.cleanTree(html);
 }
 
 /**

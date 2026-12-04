@@ -7,6 +7,8 @@ from fastapi import Request
 from app.errors import AppError
 
 JWT_HEADER = "jwt"
+DEV_AS_COOKIE = "dev_as_sub"
+DEV_AS_PREFIX = "dev-as-"
 MAX_SUB_LENGTH = 64  # по размеру колонок users.sub и templates.owner_sub
 
 
@@ -68,7 +70,8 @@ class PlatformJwtProvider:
         except jwt.PyJWTError as exc:
             raise AppError("auth_invalid", "Некорректный токен платформы", 401) from exc
         sub = str(claims["sub"])
-        if not sub or len(sub) > MAX_SUB_LENGTH:
+        # dev-as-* это тестовые учётные записи dev-режима (суперпользователь): из токена не берём.
+        if not sub or len(sub) > MAX_SUB_LENGTH or sub.startswith(DEV_AS_PREFIX):
             raise AppError("auth_invalid", "Некорректный токен платформы", 401)
         return Identity(
             sub=sub,
@@ -81,10 +84,6 @@ class PlatformJwtProvider:
 def _text_claim(claims: dict, key: str) -> str | None:
     value = claims.get(key)
     return value.strip() or None if isinstance(value, str) else None
-
-
-DEV_AS_COOKIE = "dev_as_sub"
-DEV_AS_PREFIX = "dev-as-"
 
 
 class DevIdentityProvider:

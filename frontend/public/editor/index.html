@@ -6,8 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Почтелье</title>
   <link rel="icon" href="data:,">
-  <script src="approval-panel.js?v=4"></script>
-  <script src="bridge.js?v=18"></script>
+  <script src="approval-panel.js?v=7"></script>
+  <script src="bridge.js?v=22"></script>
   <script>
     (function () {
       try {
@@ -29,11 +29,11 @@
   <!-- Preload largest scripts so the browser fetches them in parallel with HTML parsing -->
   <link rel="preload" as="script" href="js/vendor/html2canvas.min.js">
   <link rel="preload" as="script" href="js/imageRenderers.js">
-  <link rel="preload" as="script" href="js/user/userEditor.js?v=20261116c">
+  <link rel="preload" as="script" href="js/user/userEditor.js?v=20261204">
   <link rel="preload" as="script" href="js/user/exchangeModals.js">
   <link rel="preload" as="script" href="js/settings/bannerSettings.js">
-  <link rel="preload" as="script" href="js/emailGenerator.js">
-  <link rel="preload" as="script" href="js/user/userApp.js">
+  <link rel="preload" as="script" href="js/emailGenerator.js?v=3">
+  <link rel="preload" as="script" href="js/user/userApp.js?v=3">
 </head>
 
 <body>
@@ -1165,7 +1165,7 @@
   <script src="js/vendor/html2canvas.min.js"></script>
 
   <!-- Общие модули -->
-  <script src="js/textSanitizer.js"></script>
+  <script src="js/textSanitizer.js?v=2"></script>
   <script src="js/toast.js"></script>
   <script src="js/dateTimePicker.js"></script>
   <script src="js/shared/expertRow.js"></script>
@@ -1179,14 +1179,14 @@
   <script src="js/capabilityRegistry.js"></script>
   <script src="js/capabilities/background.js"></script>
   <script src="js/capabilities/border.js"></script>
-  <script src="js/capabilities/clickable.js"></script>
+  <script src="js/capabilities/clickable.js?v=20261204"></script>
   <script src="js/capabilities/free.js"></script>
   <script src="js/blockDefaults.js"></script>
   <script src="js/templatesAPI.js"></script>
   <script src="js/shared/bannerGradient.js"></script>
   <script src="js/imageRenderers.js"></script>
-  <script src="js/blockPreview.js"></script>
-  <script src="js/emailGenerator.js"></script>
+  <script src="js/blockPreview.js?v=20261204"></script>
+  <script src="js/emailGenerator.js?v=3"></script>
   <script src="js/outlookIntegration.js"></script>
   <script src="js/buttonAutoStyle.js"></script>
   <script src="js/settings/bannerSettings.js"></script>
@@ -1194,12 +1194,12 @@
   <script src="js/colorPicker.js"></script>
 
   <!-- User-специфичные модули -->
-  <script src="js/user/userApp.js"></script>
+  <script src="js/user/userApp.js?v=3"></script>
   <!-- Очистка блоков от исполняемого кода (v3); оставить при обновлении редактора -->
   <script src="js/vendor/purify.min.js"></script>
-  <script src="block-guard.js"></script>
+  <script src="block-guard.js?v=3"></script>
   <script src="js/user/userTemplates.js"></script>
-  <script src="js/user/userEditor.js?v=20261116c"></script>
+  <script src="js/user/userEditor.js?v=20261204"></script>
   <script src="js/user/userToolbar.js?v=20261116c"></script>
   <script src="js/user/userBannerEditor.js"></script>
   <script src="js/shared/emailHistoryStore.js"></script>
@@ -1226,7 +1226,7 @@
   </button>
 
   <script src="js/admin/scheduledBodyEditor.js"></script>
-  <script src="js/userInit.js"></script>
+  <script src="js/userInit.js?v=2"></script>
 
   <!-- ── Модалка подтверждения рассылки ──────────────────────────────────── -->
   <div id="bm-confirm-modal"

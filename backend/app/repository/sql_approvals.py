@@ -112,6 +112,22 @@ class ApprovalsMixin:
             row.seen_at = None
             return to_approval(row)
 
+    def withdraw_approval(self, approval_id: str, now: datetime) -> Approval | None:
+        with self._sessions.begin() as session:
+            changed = session.execute(
+                update(ApprovalRow)
+                .where(
+                    ApprovalRow.id == approval_id,
+                    ApprovalRow.status.in_(
+                        (ApprovalStatus.PENDING.value, ApprovalStatus.REVISION.value)
+                    ),
+                )
+                .values(status=ApprovalStatus.WITHDRAWN.value, decided_at=now, seen_at=now)
+            )
+            if changed.rowcount != 1:
+                return None
+            return to_approval(session.get(ApprovalRow, approval_id))
+
     def has_pending_approval(self, template_id: str, approver_id: str) -> bool:
         with self._sessions() as session:
             return (

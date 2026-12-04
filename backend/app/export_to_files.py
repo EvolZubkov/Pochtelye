@@ -19,6 +19,7 @@ from app.config import Settings
 from app.migrate import upgrade_database
 from app.repository.files.store import encode_time, write_record
 from app.repository.models import (
+    ApprovalRow,
     AudienceRow,
     GroupRow,
     SendJobRow,
@@ -36,6 +37,7 @@ TABLES = {
     "templates": TemplateRow,
     "sendlog": SendLogRow,
     "sends": SendJobRow,
+    "approvals": ApprovalRow,
 }
 
 

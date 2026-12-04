@@ -8,7 +8,7 @@ from app.repository.convert import as_utc, required_utc
 from app.repository.errors import DuplicateEmailError
 from app.repository.models import UserRow, new_id, utcnow
 
-_USER_EDITABLE = ("email", "display_name", "role", "audience_id", "group_id")
+_USER_EDITABLE = ("email", "display_name", "role", "audience_id", "group_id", "mail_login")
 
 
 def normalize_email(email: str | None) -> str | None:
@@ -27,6 +27,7 @@ def to_user(row: UserRow) -> User:
         created_at=required_utc(row.created_at),
         last_seen_at=as_utc(row.last_seen_at),
         invite_expires_at=as_utc(row.invite_expires_at),
+        mail_login=row.mail_login,
     )
 
 

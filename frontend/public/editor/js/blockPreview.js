@@ -504,7 +504,7 @@ function renderButtonPreview(s) {
         <div style="text-align: ${alignPrev};">
             <div style="display: inline-flex; align-items: stretch;">
                 ${iconBlockPrev}
-                <a href="${s.url || '#'}"
+                <a href="${TextSanitizer.safeUrl(s.url)}"
                     target="_blank"
                     onclick="event.stopPropagation();"
                     style="display: inline-flex; align-items: center; justify-content: center;

@@ -27,6 +27,8 @@ class UserRow(Base):
     role: Mapped[str] = mapped_column(String(16))
     audience_id: Mapped[str | None] = mapped_column(String(36), index=True, default=None)
     group_id: Mapped[str | None] = mapped_column(String(36), index=True, default=None)
+    # Почтовый логин (без домена, строчными), закреплённый после первого успешного входа в почту.
+    mail_login: Mapped[str | None] = mapped_column(String(255), default=None)
     invite_hash: Mapped[str | None] = mapped_column(String(64), index=True, default=None)
     invite_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None
@@ -73,6 +75,7 @@ class TemplateRow(Base):
     blocks: Mapped[list] = mapped_column(JSON, default=list)
     preview: Mapped[str | None] = mapped_column(Text, default=None)
     audience_ids: Mapped[list] = mapped_column(JSON, default=list)
+    updated_by: Mapped[str | None] = mapped_column(String(64), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

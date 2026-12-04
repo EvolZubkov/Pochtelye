@@ -156,6 +156,10 @@ def replace_body(
     new_review = any(_is_review_file(name) for name in replaced)
 
     def build(old: Any) -> Any:
+        # Время остаётся прежним: если оно уже подошло (даже у снятого с отправки письма),
+        # замена отправила бы письмо сразу.
+        if old.deferred_delivery_time - now < MIN_LEAD:
+            raise MailError("mail_too_close")
         changed_html, pictures = ex.convert_inline_images(html)
         kept = [
             a

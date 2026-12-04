@@ -12,11 +12,13 @@ import {
   fetchApprovalCounts,
   fetchApprovals,
   markApprovalsSeen,
+  withdrawApproval,
 } from '../../api/approvals';
 import type { Approval, ApprovalBox, ApprovalStatus } from '../../api/approvals';
 import type { TemplateSummary } from '../../api/templates';
 import { useAsync, useReload } from '../../hooks/useAsync';
 import { errorMessage, t } from '../../i18n';
+import { ConfirmModal } from '../ConfirmModal';
 import { TemplatePreviewModal } from '../TemplatePreviewModal';
 import { ApprovalCard } from './ApprovalCard';
 import type { CardAction } from './ApprovalCard';
@@ -29,9 +31,11 @@ interface ApprovalsProps {
   onChanged: () => void;
 }
 
-type Dialog = { kind: 'preview' | 'revision' | 'rejected'; item: Approval } | null;
+type Dialog = { kind: 'preview' | 'revision' | 'rejected' | 'withdraw'; item: Approval } | null;
 
-const CATEGORIES: ApprovalStatus[] = ['pending', 'approved', 'revision', 'rejected'];
+/** Отозванные запросы нигде не показываются. */
+type Category = Exclude<ApprovalStatus, 'withdrawn'>;
+const CATEGORIES: Category[] = ['pending', 'approved', 'revision', 'rejected'];
 
 /** Письмо на согласовании — личный шаблон просящего. */
 const asTemplate = (item: Approval): TemplateSummary => ({
@@ -48,7 +52,7 @@ const asTemplate = (item: Approval): TemplateSummary => ({
 
 export function Approvals({ onOpen, onChanged }: ApprovalsProps) {
   const [box, setBox] = useState<ApprovalBox>('incoming');
-  const [category, setCategory] = useState<ApprovalStatus>('pending');
+  const [category, setCategory] = useState<Category>('pending');
   const [version, reload] = useReload();
   const [countsVersion, recount] = useReload();
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -58,7 +62,7 @@ export function Approvals({ onOpen, onChanged }: ApprovalsProps) {
   const found = counts.status === 'ready' ? counts.data : null;
 
   /** Сколько непрочитанного в категории; ноль не показываем. */
-  const badge = (of: ApprovalBox, status: ApprovalStatus) => {
+  const badge = (of: ApprovalBox, status: Category) => {
     if (!found) return undefined;
     if (status === 'pending') return of === 'incoming' ? found.incoming || undefined : undefined;
     return of === 'outgoing' ? found[status] || undefined : undefined;
@@ -116,7 +120,7 @@ export function Approvals({ onOpen, onChanged }: ApprovalsProps) {
             { value: 'outgoing', label: t.approvals.outgoing, badge: waitingAnswers },
           ]}
         />
-        <SegmentedControl<ApprovalStatus>
+        <SegmentedControl<Category>
           aria-label={t.approvals.categoriesLabel}
           value={category}
           onChange={setCategory}
@@ -145,6 +149,18 @@ export function Approvals({ onOpen, onChanged }: ApprovalsProps) {
           template={asTemplate(dialog.item)}
           onClose={() => setDialog(null)}
           onOpen={() => onOpen(dialog.item.id)}
+        />
+      )}
+      {dialog?.kind === 'withdraw' && (
+        <ConfirmModal
+          title={t.approvals.withdrawTitle}
+          text={t.approvals.withdrawText}
+          confirmLabel={t.approvals.withdraw}
+          onConfirm={async () => {
+            await withdrawApproval(dialog.item.id);
+            decided();
+          }}
+          onClose={() => setDialog(null)}
         />
       )}
       {(dialog?.kind === 'revision' || dialog?.kind === 'rejected') && (

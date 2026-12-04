@@ -19,10 +19,16 @@ SOON = datetime.now(UTC) + timedelta(days=1)
 ALL = tuple(SendStatus)
 
 
-def _new(sender_id="u1", subject="Приглашение", send_at=SOON, statuses=("pending",)):
+def _new(
+    sender_id="u1",
+    subject="Приглашение",
+    send_at=SOON,
+    statuses=("pending",),
+    kind=SendKind.LETTER,
+):
     return NewSendJob(
         sender_id=sender_id,
-        kind=SendKind.LETTER,
+        kind=kind,
         subject=subject,
         from_address="me@rt.ru",
         send_at=send_at,
@@ -121,6 +127,11 @@ def test_user_labels_include_deleted_users(repository):
 # --- API ---------------------------------------------------------------------------
 
 
+def _author(client, repository):
+    client.get("/api/me", headers=_as(EDITOR_SUB))
+    return repository.get_user_by_sub(EDITOR_SUB)
+
+
 def test_creating_a_send_stores_the_author_and_clean_recipients(multi_client, repository):
     created = _create(multi_client)
 
@@ -174,16 +185,19 @@ def test_list_shows_only_own_sends_with_tab_counts(multi_client):
     assert "recipients" not in body["data"][0]
 
 
-def test_author_reads_edits_cancels(multi_client):
-    created = _create(multi_client)
-    url = f"/api/sends/{created['id']}"
+def test_author_reads_edits_cancels(multi_client, repository):
+    author = _author(multi_client, repository)
+    job = repository.create_send_job(
+        _new(sender_id=author.id, statuses=("pending", "pending"), kind=SendKind.BULK)
+    )
+    url = f"/api/sends/{job.id}"
 
     detail = multi_client.get(url, headers=_as(EDITOR_SUB)).json()["data"]
     edited = multi_client.patch(url, json={"subject": "Новая"}, headers=_as(EDITOR_SUB))
     canceled = multi_client.post(f"{url}/cancel", headers=_as(EDITOR_SUB)).json()["data"]
     again = multi_client.post(f"{url}/cancel", headers=_as(EDITOR_SUB))
 
-    assert [r["email"] for r in detail["recipients"]] == ["a@rt.ru", "b@rt.ru"]
+    assert [r["email"] for r in detail["recipients"]] == ["to0@rt.ru", "to1@rt.ru"]
     assert detail["canEditDetails"] is True
     assert edited.json()["data"]["subject"] == "Новая"
     assert canceled["status"] == "canceled"
@@ -192,12 +206,44 @@ def test_author_reads_edits_cancels(multi_client):
 
 
 def test_author_retries_a_failed_send(multi_client, repository):
-    author = repository.get_user_by_sub(EDITOR_SUB)
-    job = repository.create_send_job(_new(sender_id=author.id, statuses=("failed",)))
+    author = _author(multi_client, repository)
+    job = repository.create_send_job(
+        _new(sender_id=author.id, statuses=("failed",), kind=SendKind.BULK)
+    )
 
     response = multi_client.post(f"/api/sends/{job.id}/retry", headers=_as(EDITOR_SUB))
 
     assert response.json()["data"]["status"] == "scheduled"
+
+
+@pytest.mark.parametrize("kind", [SendKind.LETTER, SendKind.MEETING])
+@pytest.mark.parametrize(("method", "suffix"), [("patch", ""), ("post", "/cancel")])
+def test_a_record_of_a_real_mail_is_not_changed_apart_from_the_mailbox(
+    multi_client, repository, kind, method, suffix
+):
+    author = _author(multi_client, repository)
+    job = repository.create_send_job(_new(sender_id=author.id, kind=kind))
+    kwargs = {"json": {"subject": "x"}} if method == "patch" else {}
+
+    response = multi_client.request(
+        method, f"/api/sends/{job.id}{suffix}", headers=_as(EDITOR_SUB), **kwargs
+    )
+
+    assert response.json()["error"]["code"] == "managed_in_mail"
+    assert repository.get_send_job(job.id) == job
+
+
+@pytest.mark.parametrize("kind", [SendKind.LETTER, SendKind.MEETING])
+def test_failed_mail_cannot_be_retried_from_the_record(multi_client, repository, kind):
+    author = _author(multi_client, repository)
+    job = repository.create_send_job(_new(sender_id=author.id, statuses=("failed",), kind=kind))
+
+    detail = multi_client.get(f"/api/sends/{job.id}", headers=_as(EDITOR_SUB)).json()["data"]
+    response = multi_client.post(f"/api/sends/{job.id}/retry", headers=_as(EDITOR_SUB))
+
+    assert detail["canRetry"] is False
+    assert response.status_code in (400, 409)
+    assert repository.get_send_job(job.id) == job
 
 
 @pytest.mark.parametrize(

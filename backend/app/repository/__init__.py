@@ -28,7 +28,7 @@ from app.repository.base import (
     UserPage,
     UserStatus,
 )
-from app.repository.errors import DuplicateEmailError
+from app.repository.errors import DuplicateEmailError, StaleVersionError
 from app.repository.sends_base import (
     NewSendJob,
     Recipient,
@@ -52,6 +52,7 @@ __all__ = [
     "Audience",
     "AudienceScope",
     "DuplicateEmailError",
+    "StaleVersionError",
     "Group",
     "NewGroup",
     "NewSend",

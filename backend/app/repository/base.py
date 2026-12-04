@@ -55,6 +55,7 @@ class User:
     created_at: datetime
     last_seen_at: datetime | None
     invite_expires_at: datetime | None
+    mail_login: str | None = None
 
     @property
     def status(self) -> UserStatus:
@@ -93,7 +94,7 @@ class UserRepository(Protocol):
         ...
 
     def update_user(self, user_id: str, changes: dict) -> User | None:
-        """changes: email, display_name, role, audience_id, group_id. Прочие ключи игнорируются."""
+        """changes: email, display_name, role, audience_id, group_id, mail_login (прочие нет)."""
         ...
 
     def delete_user(self, user_id: str) -> bool:
@@ -222,6 +223,8 @@ class TemplateSummary:
     updated_at: datetime
     # Аудитории, которым виден общий шаблон; пусто: всем.
     audience_ids: tuple[str, ...] = ()
+    # Кто последним сохранил шаблон (sub): след авторства, чтобы найти подложившего вредное.
+    updated_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -273,12 +276,20 @@ class TemplateRepository(Protocol):
         """
         ...
 
+    def count_templates_by_audience(self, audience_id: str) -> int:
+        """Общие неудалённые шаблоны, привязанные к аудитории."""
+        ...
+
     def get_template(self, template_id: str) -> Template | None: ...
 
     def create_template(self, new: NewTemplate) -> Template: ...
 
-    def update_template(self, template_id: str, changes: dict) -> Template | None:
-        """changes: name, category, blocks, preview, audience_ids. Прочие ключи игнорируются."""
+    def update_template(
+        self, template_id: str, changes: dict, expected_updated_at: datetime | None = None
+    ) -> Template | None:
+        """changes: name, category, blocks, preview, audience_ids, updated_by. Прочие ключи
+        игнорируются. expected_updated_at: если запись с тех пор менялась, StaleVersionError
+        (проверка и запись одним действием)."""
         ...
 
     def delete_template(self, template_id: str) -> bool:

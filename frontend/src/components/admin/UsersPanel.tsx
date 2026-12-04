@@ -19,6 +19,7 @@ import {
   fetchGroups,
   fetchUsers,
   reissueInvite,
+  resetMailLogin,
 } from '../../api/admin';
 import type { AdminUser, Audience, Group, UserWithInvite } from '../../api/admin';
 import { canManageRole } from '../../api/me';
@@ -35,6 +36,7 @@ type Dialog =
   | { kind: 'create' }
   | { kind: 'edit'; user: AdminUser }
   | { kind: 'delete'; user: AdminUser }
+  | { kind: 'resetMail'; user: AdminUser }
   | { kind: 'invite'; email: string | null; code: string };
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -140,6 +142,15 @@ export function UsersPanel({ actorRole }: UsersPanelProps) {
                 {t.admin.users.reissue}
               </Button>
             )}
+            {u.mailLoginBound && (
+              <Button
+                size="s"
+                variant="secondary"
+                onClick={() => setDialog({ kind: 'resetMail', user: u })}
+              >
+                {t.admin.users.resetMailLogin}
+              </Button>
+            )}
             <Button size="s" variant="ghost" onClick={() => setDialog({ kind: 'delete', user: u })}>
               {t.common.delete}
             </Button>
@@ -201,6 +212,18 @@ export function UsersPanel({ actorRole }: UsersPanelProps) {
           onClose={() => setDialog(null)}
           onConfirm={async () => {
             await deleteUser(dialog.user.id);
+            closeAndReload();
+          }}
+        />
+      )}
+      {dialog?.kind === 'resetMail' && (
+        <ConfirmModal
+          title={t.admin.users.resetMailLoginTitle}
+          text={`${dialog.user.email ?? ''}. ${t.admin.users.resetMailLoginText}`}
+          confirmLabel={t.admin.users.resetMailLogin}
+          onClose={() => setDialog(null)}
+          onConfirm={async () => {
+            await resetMailLogin(dialog.user.id);
             closeAndReload();
           }}
         />

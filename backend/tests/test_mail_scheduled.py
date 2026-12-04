@@ -220,9 +220,7 @@ def test_refresh_reports_a_failure_of_the_own_mailbox(client, sender, repository
 # --- отмена -------------------------------------------------------------------------------
 
 
-def test_cancel_removes_the_letter_from_the_mailbox_and_the_record(
-    client, sender, repository, me
-):
+def test_cancel_removes_the_letter_from_the_mailbox_and_the_record(client, sender, repository, me):
     job = _job(repository, me)
 
     response = client.post(f"/api/mail/sends/{job.id}/cancel", json={"connection": CONNECTION})
@@ -266,8 +264,9 @@ def test_other_people_and_finished_sends_cannot_be_canceled(client, sender, repo
     meeting = _job(repository, me, kind=SendKind.MEETING)
 
     codes = [
-        client.post(f"/api/mail/sends/{j.id}/cancel", json={"connection": CONNECTION})
-        .json()["error"]["code"]
+        client.post(f"/api/mail/sends/{j.id}/cancel", json={"connection": CONNECTION}).json()[
+            "error"
+        ]["code"]
         for j in (foreign, done, meeting)
     ]
 
@@ -314,3 +313,61 @@ def test_immediate_letters_have_no_source(client, sender):
     ).json()["data"]
 
     assert data["sourceSaved"] is None and sender.saved == []
+
+
+def test_source_from_the_mailbox_is_cleaned_before_it_reaches_the_editor(client, sender, me):
+    # Ящик общий: исходник мог положить другой делегат.
+    sender.source = {"blocks": [{"type": "text", "content": "a<img src=x onerror=alert(1)>"}]}
+
+    response = client.post(
+        "/api/mail/scheduled/source", json={"connection": CONNECTION, "scheduleId": "job-1"}
+    )
+
+    assert response.status_code == 200
+    assert "onerror" not in response.text
+
+
+# --- замена письма и параллельная сверка --------------------------------------------------
+
+
+def test_refresh_during_a_deferred_send_does_not_cancel_its_record(client, sender, repository):
+    seen = []
+
+    def slow_send(credentials, letter):
+        # Другая вкладка сверяется, пока письмо ещё не легло в «Исходящие».
+        client.post("/api/mail/refresh", json={"connection": CONNECTION})
+        seen.append(_status(repository, letter.job_id))
+        return True
+
+    sender.send_letter = slow_send
+
+    response = client.post("/api/mail/letters", json=_letter())
+
+    job_id = response.json()["data"]["sendId"]
+    assert seen == [SendStatus.SCHEDULED]
+    client.post("/api/mail/refresh", json={"connection": CONNECTION})
+    assert _status(repository, job_id) == SendStatus.SCHEDULED
+
+
+@pytest.mark.parametrize("action", ["update", "body"])
+def test_a_replacement_that_lost_the_letter_marks_the_record_failed(
+    client, sender, repository, me, action
+):
+    job = _job(repository, me)
+
+    def lost(*args, **kwargs):
+        raise MailError("mail_replace_unsent")
+
+    sender.update_scheduled = lost
+    sender.replace_body = lost
+    sender.list_scheduled = lambda credentials: [{"id": "item", "scheduleId": job.id}]
+    common = {"connection": CONNECTION, "scheduleId": job.id}
+    requests = {
+        "update": {**common, "id": "item", "subject": "Тема", "to": ["a@rt.ru"], "sendAt": FUTURE},
+        "body": {**common, "htmlBody": "<p>x</p>", "blocks": [{"type": "text"}]},
+    }
+
+    response = client.post(f"/api/mail/scheduled/{action}", json=requests[action])
+
+    assert response.json()["error"]["code"] == "mail_replace_unsent"
+    assert _status(repository, job.id) == SendStatus.FAILED

@@ -74,8 +74,8 @@ def summary_dto(job: SendJobSummary, viewer: User, labels: dict[str, str]) -> di
         "sender": _person(job.sender_id, labels),
         "canceled": canceled,
         "isOwn": own,
-        "canEdit": own and send_rules.can_edit_recipients(job),
-        "canCancel": own and send_rules.can_cancel(job),
+        "canEdit": own and send_rules.can_edit_recipients(job) and send_rules.has_edit(job),
+        "canCancel": own and send_rules.can_cancel(job) and send_rules.has_edit(job),
         "canRetry": own and send_rules.can_retry(job),
     }
 

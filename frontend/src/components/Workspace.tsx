@@ -67,20 +67,16 @@ const PAGES: Record<PageRoute, (context: PageContext) => ReactNode> = {
     />
   ),
   settings: ({ user }) => <Settings user={user} />,
-  'all-sends': () => <AllSends />,
+  'all-sends': ({ user, onNavigate }) => (
+    <AllSends userId={user.id} onEditText={({ id }) => onNavigate('editor', textParams(id))} />
+  ),
   users: ({ user }) => <UsersPanel actorRole={user.role} />,
   groups: () => <GroupsPanel />,
   audiences: () => <AudiencesPanel />,
 };
 
 /** Содержимое выбранного раздела. Редакторы занимают всю область без заголовка. */
-export function Workspace({
-  user,
-  route,
-  params,
-  onNavigate,
-  onApprovalsChanged,
-}: WorkspaceProps) {
+export function Workspace({ user, route, params, onNavigate, onApprovalsChanged }: WorkspaceProps) {
   if (route === 'editor' && !hasEditorTarget(params)) return <Redirect onNavigate={onNavigate} />;
   if (route === 'editor' || route === 'builder') {
     return (
@@ -92,5 +88,9 @@ export function Workspace({
   }
   const onOpen = ({ id, scope }: TemplateSummary) =>
     onNavigate('editor', new URLSearchParams({ template: id, type: scope }).toString());
-  return <Page title={t.nav.items[route]}>{PAGES[route]({ user, onNavigate, onOpen, onApprovalsChanged })}</Page>;
+  return (
+    <Page title={t.nav.items[route]}>
+      {PAGES[route]({ user, onNavigate, onOpen, onApprovalsChanged })}
+    </Page>
+  );
 }

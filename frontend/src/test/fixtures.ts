@@ -12,6 +12,7 @@ export const adminUser = (over: Partial<AdminUser> = {}): AdminUser => ({
   createdAt: '2026-01-01T00:00:00Z',
   lastSeenAt: '2026-02-01T10:00:00Z',
   inviteExpiresAt: null,
+  mailLoginBound: false,
   ...over,
 });
 

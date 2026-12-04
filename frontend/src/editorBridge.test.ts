@@ -125,3 +125,51 @@ describe('editor bridge: preview only', () => {
     expect(head.appendChild).toHaveBeenCalledOnce();
   });
 });
+
+/** Открывает «Согласование» при заданном результате загрузки шаблона. */
+async function startApproval(loadedId: string | undefined) {
+  const approval = { id: 'q', templateId: 'tpl', status: 'pending', approverId: 'me' };
+  const state: { currentTemplateRef?: { id: string } } = {};
+  const answer = (data: unknown) => ({ ok: true, json: async () => ({ data }) });
+  const start = vi.fn();
+  const toast = { error: vi.fn() };
+  const listeners: (() => void)[] = [];
+  const parent = { location: { hash: '' } };
+  const page = {
+    parent,
+    fetch: vi.fn(async (path: string) => answer(path === '/api/me' ? { id: 'me' } : approval)),
+    location: { origin: 'http://app', search: '?approval=q' },
+    addEventListener: (_: string, listener: () => void) => listeners.push(listener),
+    // Как настоящий openTemplate: ошибку загрузки гасит сам и ничего не открывает.
+    openTemplate: vi.fn(async () => {
+      if (loadedId) state.currentTemplateRef = { id: loadedId };
+    }),
+    ApprovalPanel: { start },
+    checkAndRestoreDraft: async () => undefined,
+  };
+  const document = {
+    addEventListener: page.addEventListener,
+    getElementById: () => null,
+    documentElement: { setAttribute: () => undefined },
+  };
+  new Function('window', 'document', 'UserAppState', 'Toast', source)(page, document, state, toast);
+  listeners.forEach((listener) => listener());
+  await page.checkAndRestoreDraft();
+  return { start, toast, parent };
+}
+
+describe('editor bridge: opening an approval', () => {
+  it('shows the panel once the template is on the canvas', async () => {
+    const { start } = await startApproval('tpl');
+
+    expect(start).toHaveBeenCalled();
+  });
+
+  it('goes back without the panel when the template did not load', async () => {
+    const { start, toast, parent } = await startApproval(undefined);
+
+    expect(start).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalled();
+    expect(parent.location.hash).toBe('#/approvals');
+  });
+});

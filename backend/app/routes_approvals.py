@@ -11,7 +11,8 @@ import structlog
 from fastapi import APIRouter, Depends
 from pydantic import Field, model_validator
 
-from app.access import Access, get_access, resolve_access
+from app.access import Access, get_access
+from app.approvers import is_eligible
 from app.config import Settings
 from app.deps import get_current_user, get_repository, get_settings
 from app.envelope import CamelModel, Envelope, ok
@@ -23,7 +24,6 @@ from app.repository import (
     NewApproval,
     NewTemplate,
     Repository,
-    Role,
     Template,
     TemplateScope,
     User,
@@ -68,10 +68,13 @@ class Notes(CamelModel):
 class Decision(CamelModel):
     status: ApprovalStatus
     comment: str = Field(default="", max_length=MAX_TEXT)
+    #: updatedAt шаблона, который согласующий смотрел: если его успели изменить, решение
+    #: к новой версии не относится.
+    expected_updated_at: str | None = Field(default=None, max_length=40)
 
     @model_validator(mode="after")
     def _check(self) -> "Decision":
-        if self.status == ApprovalStatus.PENDING:
+        if self.status in (ApprovalStatus.PENDING, ApprovalStatus.WITHDRAWN):
             raise ValueError("решение: approved, revision или rejected")
         return self
 
@@ -121,12 +124,7 @@ def _approvers(
 ) -> list[User]:
     """Редакторы той же аудитории, что и у просящего (после группы и умолчания)."""
     return [
-        other
-        for other in _all_users(repository)
-        if other.role == Role.EDITOR
-        and other.id != user.id
-        and other.sub
-        and resolve_access(other, repository, settings).audience_id == access.audience_id
+        other for other in _all_users(repository) if is_eligible(other, user, repository, settings)
     ]
 
 
@@ -135,7 +133,7 @@ def _template_to_approve(repository: Repository, user: User, body: ApprovalCreat
     source = body.template
     own = repository.get_template(body.template_id) if body.template_id else None
     if own is not None and own.owner_sub == user.sub and own.scope == TemplateScope.PERSONAL:
-        changes = {"blocks": list(source.blocks)}
+        changes = {"name": source.name, "blocks": list(source.blocks), "updated_by": user.sub}
         if source.preview:
             changes["preview"] = source.preview
         updated = repository.update_template(own.id, changes)
@@ -160,9 +158,20 @@ def _participant(repository: Repository, user: User, approval_id: str) -> Approv
     return approval
 
 
-def _assigned(repository: Repository, user: User, approval_id: str) -> Approval:
+def _assigned(repository: Repository, settings: Settings, user: User, approval_id: str) -> Approval:
+    """Запрос, по которому user всё ещё вправе принимать решения."""
     approval = repository.get_approval(approval_id)
     if approval is None or approval.approver_id != user.id:
+        raise _not_found()
+    requester = repository.get_user(approval.requester_id)
+    if requester is None or not is_eligible(user, requester, repository, settings):
+        raise AppError("approver_invalid", "Вы больше не согласующий по этому запросу", 403)
+    return approval
+
+
+def _own_request(repository: Repository, user: User, approval_id: str) -> Approval:
+    approval = repository.get_approval(approval_id)
+    if approval is None or approval.requester_id != user.id:
         raise _not_found()
     return approval
 
@@ -253,11 +262,18 @@ def decide(
     body: Decision,
     user: User = Depends(get_current_user),
     repository: Repository = Depends(get_repository),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
-    approval = _assigned(repository, user, approval_id)
+    approval = _assigned(repository, settings, user, approval_id)
     comment = body.comment.strip()
     if body.status != ApprovalStatus.APPROVED and not (comment or approval.notes):
         raise AppError("comment_required", "Напишите, что поправить", 422)
+    if body.expected_updated_at is not None:
+        template = repository.get_template(approval.template_id)
+        if template is not None and template.updated_at.isoformat() != body.expected_updated_at:
+            raise AppError(
+                "template_changed", "Шаблон изменили после просмотра: откройте заново", 409
+            )
     decided = repository.decide_approval(approval_id, body.status, comment, datetime.now(UTC))
     if decided is None:
         raise _already_decided()
@@ -280,8 +296,9 @@ def set_notes(
     body: Notes,
     user: User = Depends(get_current_user),
     repository: Repository = Depends(get_repository),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
-    _assigned(repository, user, approval_id)
+    _assigned(repository, settings, user, approval_id)
     notes = tuple(note.model_dump(by_alias=True) for note in body.notes)
     updated = repository.set_approval_notes(approval_id, notes)
     if updated is None:
@@ -294,14 +311,32 @@ def resubmit(
     approval_id: str,
     body: Resubmit,
     user: User = Depends(get_current_user),
+    access: Access = Depends(get_access),
     repository: Repository = Depends(get_repository),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
     """Доработанный шаблон снова уходит тому же согласующему, запрос остаётся тем же."""
-    approval = repository.get_approval(approval_id)
-    if approval is None or approval.requester_id != user.id:
-        raise _not_found()
+    approval = _own_request(repository, user, approval_id)
+    _require_feature(user, access)
+    if approval.approver_id not in {u.id for u in _approvers(user, access, repository, settings)}:
+        raise AppError("approver_gone", "Согласующий больше недоступен: отзовите запрос", 409)
     reopened = repository.reopen_approval(approval_id, body.message.strip() or approval.message)
     if reopened is None:
         raise AppError("approval_not_returned", "Запрос не отправляли на доработку", 409)
     log.info("approval_resubmitted", approval_id=approval_id)
     return ok(_dto(repository, reopened))
+
+
+@router.post("/{approval_id}/withdraw", response_model=Envelope)
+def withdraw(
+    approval_id: str,
+    user: User = Depends(get_current_user),
+    repository: Repository = Depends(get_repository),
+) -> dict:
+    """Просящий забирает запрос, например если согласующий больше не может его решить."""
+    _own_request(repository, user, approval_id)
+    withdrawn = repository.withdraw_approval(approval_id, datetime.now(UTC))
+    if withdrawn is None:
+        raise _already_decided()
+    log.info("approval_withdrawn", approval_id=approval_id)
+    return ok(_dto(repository, withdrawn))

@@ -1,7 +1,7 @@
 import { apiGet, apiSend } from './client';
 
-export type ApprovalStatus = 'pending' | 'revision' | 'approved' | 'rejected';
-export type Verdict = Exclude<ApprovalStatus, 'pending'>;
+export type ApprovalStatus = 'pending' | 'revision' | 'approved' | 'rejected' | 'withdrawn';
+export type Verdict = Exclude<ApprovalStatus, 'pending' | 'withdrawn'>;
 export type ApprovalBox = 'incoming' | 'outgoing';
 
 /** Замечание к месту письма; blockId null: к письму в целом. */
@@ -71,6 +71,10 @@ export const requestApproval = (
 
 export const decideApproval = (id: string, status: Verdict, comment: string): Promise<Approval> =>
   apiSend('POST', `/api/approvals/${encodeURIComponent(id)}/decide`, { status, comment });
+
+/** Забрать свой запрос: он закрывается без решения. */
+export const withdrawApproval = (id: string): Promise<Approval> =>
+  apiSend('POST', `/api/approvals/${encodeURIComponent(id)}/withdraw`);
 
 export const markApprovalsSeen = (status: Verdict): Promise<unknown> =>
   apiSend('POST', `/api/approvals/seen?status=${status}`);
