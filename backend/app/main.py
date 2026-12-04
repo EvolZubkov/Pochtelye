@@ -28,6 +28,7 @@ from app.routes_mail_scheduled import router as mail_scheduled_router
 from app.routes_sends import admin_router as admin_sends_router
 from app.routes_sends import router as sends_router
 from app.routes_templates import router as templates_router
+from app.security_headers import SecurityHeadersMiddleware
 
 log = structlog.get_logger()
 
@@ -95,6 +96,7 @@ def create_app(
     app.state.sender = sender
     app.state.identity_provider = identity_provider or _build_identity_provider(settings)
     app.add_middleware(RequestIdMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, allow_docs=settings.is_dev)
     register_error_handlers(app)
     app.include_router(router)
     app.include_router(templates_router)

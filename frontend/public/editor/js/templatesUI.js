@@ -904,15 +904,8 @@ const TemplatesUI = {
     },
 
     async _generatePreviewHtml(blocks) {
-        const originalBlocks = AppState.blocks;
-
-        try {
-            AppState.blocks = JSON.parse(JSON.stringify(blocks || []));
-            const previewTheme = window.EmailPreviewTheme?.get?.() || 'dark';
-            return await generateEmailHTML({ previewTheme });
-        } finally {
-            AppState.blocks = originalBlocks;
-        }
+        const previewTheme = window.EmailPreviewTheme?.get?.() || 'dark';
+        return generateEmailHTML({ previewTheme, blocks: JSON.parse(JSON.stringify(blocks || [])) });
     },
 
     async toggleRowPreview(anchor, template) {

@@ -153,6 +153,7 @@
         mail_server_not_allowed: 'Этот сервер почты не разрешён.',
         too_many_attempts: 'Слишком много неверных паролей. Подождите 15 минут.',
         mail_failed: 'Не удалось отправить. Повторите позже.',
+        mail_meeting_bcc: 'У приглашения на встречу нет скрытой копии: перенесите эти адреса в «Кому» или уберите.',
         mail_scheduled_gone: 'Письма уже нет в «Исходящих»: оно ушло или удалено в почте.',
         not_scheduled: 'Письмо уже не ждёт отправки.',
         send_not_found: 'Отправка не найдена.',
@@ -629,15 +630,9 @@
     // экран, которого здесь нет), поэтому рисуем сами: письмо в скрытой рамке и снимок верха.
     const THUMB = { width: 300, height: 400, email: 600, capture: 800 };
 
-    async function emailHtmlOf(blocks) {
-        const original = AppState.blocks;
-        try {
-            AppState.blocks = JSON.parse(JSON.stringify(blocks));
-            return await generateEmailHTML({ previewTheme: 'light' });
-        } finally {
-            AppState.blocks = original;
-        }
-    }
+    // Блоки передаются прямо генератору: холст конструктора не подменяется.
+    const emailHtmlOf = (blocks) =>
+        generateEmailHTML({ previewTheme: 'light', blocks: JSON.parse(JSON.stringify(blocks)) });
 
     async function makeThumbnail(blocks) {
         if (!blocks?.length || typeof html2canvas !== 'function' || typeof generateEmailHTML !== 'function') {
@@ -678,6 +673,9 @@
             frame.remove();
         }
     }
+
+    // Панель согласования сохраняет правки вместе с новой миниатюрой.
+    window.pochtelyeThumbnail = makeThumbnail;
 
     // editor/index.html?thumbnail=<id>: дорисовать миниатюру шаблону, у которого её нет
     // (страница «Шаблоны» открывает это в скрытой рамке).

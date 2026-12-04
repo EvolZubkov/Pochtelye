@@ -20,6 +20,7 @@ from app.config import Settings
 from app.deps import get_current_user, get_repository, get_settings
 from app.envelope import CamelModel, Envelope, ok
 from app.errors import AppError
+from app.inflight import letters_in_flight
 from app.mail import (
     Attachment,
     Letter,
@@ -162,8 +163,8 @@ def _guarded(
     """
     account = f"{credentials.server}|{credentials.login.strip().lower()}"
     person = f"user|{user.id}"
-    with limiter.serialized(account, person):
-        if limiter.is_blocked(account) or limiter.is_blocked(person, MAX_FAILURES_PER_USER):
+    with limiter.attempt((account, None), (person, MAX_FAILURES_PER_USER)) as allowed:
+        if not allowed:
             raise AppError("too_many_attempts", "Слишком много попыток, попробуйте позже", 429)
         try:
             result = call()
@@ -250,7 +251,10 @@ def _record(
 def reconcile_gone(
     repository: Repository, job_id: str, user_id: str, now: datetime
 ) -> SendJob | None:
-    """Письма нет в «Исходящих»: срок пришёл — оно ушло, иначе его убрали из почты вручную."""
+    """Письма нет в «Исходящих»: срок пришёл — оно ушло, иначе его убрали из почты вручную.
+    Письмо, которое сервер прямо сейчас отправляет или заменяет, не трогается."""
+    if job_id in letters_in_flight:
+        return repository.get_send_job(job_id)
 
     def apply(current: SendJob) -> SendJob:
         if current.status != SendStatus.SCHEDULED:
@@ -296,7 +300,7 @@ def _store_source(
     return None
 
 
-def _mark(
+def mark_recipients(
     repository: Repository, job: SendJob, status: RecipientStatus, error: str | None = None
 ) -> None:
     repository.change_send_job(
@@ -319,12 +323,13 @@ def _deliver(
     """Отправляет и обновляет запись: сбой помечает получателей, успех — тех, кому письмо
     ушло сразу (отложенное остаётся в очереди до срока)."""
     try:
-        result = _guarded(limiter, user, credentials, send)
+        with letters_in_flight.hold(job.id):
+            result = _guarded(limiter, user, credentials, send)
     except AppError as error:
-        _mark(repository, job, RecipientStatus.FAILED, error.code)
+        mark_recipients(repository, job, RecipientStatus.FAILED, error.code)
         raise
     if done is not None:
-        _mark(repository, job, done)
+        mark_recipients(repository, job, done)
     return result
 
 
@@ -421,6 +426,12 @@ def send_meeting(
     limiter: FailureLimiter = Depends(get_mail_limiter),
 ) -> dict:
     _require_function(user, access, SendKind.MEETING)
+    if _clean(body.to) and _clean(body.bcc):
+        # Exchange не знает скрытых участников: вместе с «Кому» они молча не получили бы
+        # приглашение, а добавить их к участникам значило бы показать всем.
+        raise AppError(
+            "mail_meeting_bcc", "У приглашения нет скрытой копии: уберите эти адреса", 400
+        )
     credentials = _credentials(body.connection, settings, body.from_address)
     subject, to, cc, bcc = _prepared(body)
     start = _moment(body.start, body.utc_offset)

@@ -404,10 +404,23 @@ function resolveTextFontFamily(s) {
 
 // ===== ГЛАВНАЯ ФУНКЦИЯ ГЕНЕРАЦИИ =====
 
+// Генерация держит общее состояние (тема, ширина) и ждёт картинки: два письма разом
+// перемешали бы друг друга, поэтому они строятся по очереди.
+let _emailQueue = Promise.resolve();
+
 /**
  * Генерирует полный HTML email
+ * @param {object} [options] - blocks: чьё письмо строить; без них берётся холст
  */
-async function generateEmailHTML(options = {}) {
+function generateEmailHTML(options = {}) {
+    // Блоки запоминаются в момент вызова: пока очередь ждёт, холст может смениться.
+    const blocks = options.blocks || AppState.blocks;
+    const result = _emailQueue.then(() => _renderEmailHTML(blocks, options));
+    _emailQueue = result.catch(() => undefined);
+    return result;
+}
+
+async function _renderEmailHTML(emailBlocks, options) {
     const { TABLE_WIDTH } = EMAIL_STYLES;
     const FONT_FAMILY = EMAIL_SAFE_FONT_FAMILY;
     const context = buildEmailRenderContext(options);
@@ -415,7 +428,7 @@ async function generateEmailHTML(options = {}) {
 
     try {
         // Конвертируем все base64 в URL перед генерацией
-        for (let block of AppState.blocks) {
+        for (let block of emailBlocks) {
             await convertBlockImages(block);
         }
 
@@ -456,7 +469,7 @@ ${buildEmailThemeStyles()}
     const _innerW = TABLE_WIDTH - _cp * 2;
     // Устанавливаем контекстную ширину для generateColumnsHTML
     _emailContentWidth = _cp > 0 ? _innerW : TABLE_WIDTH;
-    AppState.blocks.forEach(block => {
+    emailBlocks.forEach(block => {
         const blockHtml = generateBlockHTML(block);
         // Баннер — полная ширина.
         // Остальные — симметричный отступ через 3 колонки (CSS padding игнорируется Outlook).

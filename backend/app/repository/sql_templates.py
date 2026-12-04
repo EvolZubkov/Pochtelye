@@ -104,6 +104,16 @@ class TemplatesMixin:
         }
         return TemplatePage(items=tuple(to_summary(rows[i]) for i in page_ids), total=len(shown))
 
+    def count_templates_by_audience(self, audience_id: str) -> int:
+        with self._sessions() as session:
+            bindings = session.scalars(
+                select(TemplateRow.audience_ids).where(
+                    TemplateRow.deleted_at.is_(None),
+                    TemplateRow.scope == TemplateScope.SHARED.value,
+                )
+            )
+            return sum(audience_id in (ids or ()) for ids in bindings)
+
     def get_template(self, template_id: str) -> Template | None:
         with self._sessions() as session:
             row = self._active_template(session, template_id)

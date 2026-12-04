@@ -374,3 +374,14 @@ def test_body_of_an_unknown_letter_is_refused():
         _sender(Account(OutboxItem())).replace_body(CREDENTIALS, "other", "<p>x</p>", (), {})
 
     assert raised.value.code == "mail_scheduled_gone"
+
+
+def test_body_of_a_letter_whose_time_has_come_is_not_replaced():
+    # Снятое с отправки письмо (открывали в Outlook): замена отправила бы его сразу.
+    old = OutboxItem(flags=0, deferred=datetime(2020, 1, 1, tzinfo=UTC))
+
+    with pytest.raises(MailError) as raised:
+        _sender(Account(old)).replace_body(CREDENTIALS, "job-1", "<p>x</p>", (), {})
+
+    assert raised.value.code == "mail_too_close"
+    assert NewMessage.created == [] and not old.trashed

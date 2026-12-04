@@ -13,7 +13,7 @@ import type { Approval, ApprovalBox } from '../../api/approvals';
 import { formatDateTime } from '../../format';
 import { t } from '../../i18n';
 
-export type CardAction = 'preview' | 'open' | 'approve' | 'revision' | 'rejected';
+export type CardAction = 'preview' | 'open' | 'approve' | 'revision' | 'rejected' | 'withdraw';
 
 interface ApprovalCardProps {
   item: Approval;
@@ -28,6 +28,7 @@ export function ApprovalCard({ item, box, onAction, onPlace }: ApprovalCardProps
   const waiting = item.status === 'pending';
   // Согласующему чужое письмо открыто только пока запрос ждёт решения.
   const canOpen = !incoming || waiting;
+  const canWithdraw = !incoming && (waiting || item.status === 'revision');
   const person = incoming ? item.requesterName : item.approverName;
   const label = incoming ? t.approvals.from : t.approvals.to;
   const button = (action: CardAction, text: string, variant?: 'secondary' | 'ghost') => (
@@ -81,11 +82,14 @@ export function ApprovalCard({ item, box, onAction, onPlace }: ApprovalCardProps
                 {button('rejected', t.approvals.reject, 'ghost')}
               </>
             ) : (
-              button(
-                'open',
-                item.status === 'revision' ? t.approvals.rework : t.templates.open,
-                item.status === 'revision' ? undefined : 'secondary',
-              )
+              <>
+                {button(
+                  'open',
+                  item.status === 'revision' ? t.approvals.rework : t.templates.open,
+                  item.status === 'revision' ? undefined : 'secondary',
+                )}
+                {canWithdraw && button('withdraw', t.approvals.withdraw, 'ghost')}
+              </>
             )}
           </Cluster>
         </CardFooter>

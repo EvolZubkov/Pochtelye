@@ -270,14 +270,10 @@ async function loadCardPreviews(templates) {
             // No stored preview — fall back to live iframe rendering.
             // Use light theme so thumbnails look clean regardless of the
             // user's current UI theme setting.
-            const originalBlocks = AppState.blocks;
-            let html;
-            try {
-                AppState.blocks = JSON.parse(JSON.stringify(templateData.blocks));
-                html = await generateEmailHTML({ previewTheme: 'light' });
-            } finally {
-                AppState.blocks = originalBlocks;
-            }
+            const html = await generateEmailHTML({
+                previewTheme: 'light',
+                blocks: JSON.parse(JSON.stringify(templateData.blocks)),
+            });
 
             const cardWidth = card.offsetWidth || 260;
             const scale = cardWidth / EMAIL_WIDTH;
@@ -1067,26 +1063,15 @@ async function previewTemplate(id, type) {
  */
 async function renderTemplatePreview(container, blocks, htmlCacheKey = null) {
     // Используем generateEmailHTML для полного корректного рендера
-    const originalBlocks = (typeof AppState !== 'undefined') ? AppState.blocks : null;
-
     try {
-        if (typeof AppState !== 'undefined') {
-            AppState.blocks = JSON.parse(JSON.stringify(blocks));
-        }
-
         const previewTheme = window.EmailPreviewTheme?.get?.() || 'light';
-        const html = await generateEmailHTML({ previewTheme });
+        const html = await generateEmailHTML({ previewTheme, blocks: JSON.parse(JSON.stringify(blocks)) });
         if (htmlCacheKey) _previewHtmlCache.set(htmlCacheKey, html);
         renderEmailPreviewFrame(container, html);
 
     } catch (error) {
         console.error('[USER APP] renderTemplatePreview error:', error);
         container.innerHTML = '<div class="preview-error">Ошибка генерации превью</div>';
-    } finally {
-        // Восстанавливаем оригинальные блоки
-        if (typeof AppState !== 'undefined' && originalBlocks !== null) {
-            AppState.blocks = originalBlocks;
-        }
     }
 }
 

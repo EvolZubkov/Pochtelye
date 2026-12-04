@@ -255,3 +255,74 @@ def test_counts_are_split_by_answer_and_cleared_per_category(multi_client):
     assert (before["approved"], before["revision"], before["rejected"]) == (1, 1, 1)
     assert (after["approved"], after["revision"], after["rejected"]) == (1, 0, 1)
     assert after["outgoing"] == 2
+
+
+def _demote(client, sub):
+    user_id = _id(client, sub)
+    client.patch(f"/api/admin/users/{user_id}", json={"role": "user"}, headers=_as(ADMIN_SUB))
+
+
+def test_a_demoted_approver_loses_the_letter_and_the_decision(multi_client):
+    _enable(multi_client, USER_SUB)
+    created = _request(multi_client).json()["data"]
+    url = f"/api/templates/{created['templateId']}"
+    _demote(multi_client, EDITOR_SUB)
+
+    read = multi_client.get(url, headers=_as(EDITOR_SUB))
+    decided = _decide(multi_client, created["id"])
+
+    assert read.status_code == 404
+    assert decided.json()["error"]["code"] == "approver_invalid"
+
+
+def test_the_requester_can_withdraw_a_stuck_request(multi_client):
+    _enable(multi_client, USER_SUB)
+    created = _request(multi_client).json()["data"]
+    url = f"/api/approvals/{created['id']}/withdraw"
+
+    foreign = multi_client.post(url, headers=_as(EDITOR_SUB))
+    withdrawn = multi_client.post(url, headers=_as(USER_SUB)).json()["data"]
+    again = multi_client.post(url, headers=_as(USER_SUB))
+    counts = multi_client.get("/api/approvals/counts", headers=_as(USER_SUB)).json()["data"]
+    waiting = multi_client.get("/api/approvals/counts", headers=_as(EDITOR_SUB)).json()["data"]
+    read = multi_client.get(f"/api/templates/{created['templateId']}", headers=_as(EDITOR_SUB))
+
+    assert foreign.status_code == 404
+    assert withdrawn["status"] == "withdrawn"
+    assert again.json()["error"]["code"] == "approval_decided"
+    assert (counts["outgoing"], waiting["incoming"]) == (0, 0)
+    assert read.status_code == 404
+
+
+def test_rework_cannot_go_back_to_an_approver_who_is_gone(multi_client):
+    _enable(multi_client, USER_SUB)
+    created = _request(multi_client).json()["data"]
+    _decide(multi_client, created["id"], status="revision", comment="Поправьте")
+    _demote(multi_client, EDITOR_SUB)
+
+    response = multi_client.post(
+        f"/api/approvals/{created['id']}/resubmit", json={}, headers=_as(USER_SUB)
+    )
+
+    assert response.json()["error"]["code"] == "approver_gone"
+
+
+def test_an_audience_with_bound_templates_cannot_be_deleted(multi_client):
+    audience = multi_client.post(
+        "/api/admin/audiences",
+        json={"name": "Временная", "profile": {"name": "Временная", "blocks": {}}},
+        headers=_as(ADMIN_SUB),
+    ).json()["data"]["id"]
+    template = multi_client.post(
+        "/api/templates",
+        json={"name": "Привязанный", "blocks": [], "scope": "shared", "audienceIds": [audience]},
+        headers=_as(ADMIN_SUB),
+    ).json()["data"]["id"]
+    url = f"/api/admin/audiences/{audience}"
+
+    refused = multi_client.delete(url, headers=_as(ADMIN_SUB))
+    multi_client.delete(f"/api/templates/{template}", headers=_as(ADMIN_SUB))
+    allowed = multi_client.delete(url, headers=_as(ADMIN_SUB))
+
+    assert refused.json()["error"]["code"] == "audience_in_use"
+    assert allowed.status_code == 200

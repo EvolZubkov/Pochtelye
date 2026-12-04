@@ -327,3 +327,10 @@ def test_short_queries_do_not_reach_the_server(client, sender):
 
     assert response.json()["data"] == []
     assert sender.queries == []
+
+
+def test_meeting_with_both_recipients_and_hidden_copy_is_refused(client, sender, repository):
+    response = client.post("/api/mail/meetings", json=_meeting(bcc=["hidden@rt.ru"]))
+
+    assert response.json()["error"]["code"] == "mail_meeting_bcc"
+    assert sender.meetings == [] and _jobs(repository) == []

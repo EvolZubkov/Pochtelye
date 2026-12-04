@@ -6,6 +6,8 @@
 """
 
 from collections import Counter, defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any
@@ -19,6 +21,7 @@ from app.config import Settings
 from app.deps import get_current_user, get_repository, get_settings
 from app.envelope import CamelModel, Envelope, ok
 from app.errors import AppError
+from app.inflight import letters_in_flight
 from app.mail import MailCredentials, ScheduledChanges, SenderBackend
 from app.ratelimit import FailureLimiter
 from app.repository import (
@@ -44,6 +47,7 @@ from app.routes_mail import (
     cancel_record,
     get_mail_limiter,
     get_sender,
+    mark_recipients,
     reconcile_gone,
 )
 
@@ -286,6 +290,21 @@ def _sync_record(repository: Repository, record: SendJob | None, changes: Schedu
     )
 
 
+@contextmanager
+def _replacing(repository: Repository, user: User, job_id: str | None) -> Iterator[SendJob | None]:
+    """Замена письма в «Исходящих»: пока она идёт, сверка не считает письмо пропавшим, а если
+    старое убрано и новое не ушло, запись становится неудачной, иначе потом значилась бы
+    отправленной."""
+    record = _own_record(repository, user, job_id)
+    with letters_in_flight.hold(record.id if record else None):
+        try:
+            yield record
+        except AppError as error:
+            if record and error.code == "mail_replace_unsent":
+                mark_recipients(repository, record, RecipientStatus.FAILED, error.code)
+            raise
+
+
 @router.post("/scheduled/update", response_model=Envelope)
 def update_panel_item(
     body: UpdateRequest,
@@ -297,10 +316,14 @@ def update_panel_item(
 ) -> dict:
     changes = _changes(body)
     credentials = _panel_credentials(body, settings)
-    _guarded(
-        limiter, user, credentials, partial(sender.update_scheduled, credentials, body.id, changes)
-    )
-    _sync_record(repository, _own_record(repository, user, body.schedule_id), changes)
+    with _replacing(repository, user, body.schedule_id) as record:
+        _guarded(
+            limiter,
+            user,
+            credentials,
+            partial(sender.update_scheduled, credentials, body.id, changes),
+        )
+        _sync_record(repository, record, changes)
     log.info("mail_updated", send_id=body.schedule_id)
     return ok({})
 
@@ -357,13 +380,14 @@ def update_send(
     changes = _changes(body)
     credentials = _credentials(body.connection, settings, job.from_address)
     row = _row_of(repository, user, sender, limiter, credentials, job)
-    _guarded(
-        limiter,
-        user,
-        credentials,
-        partial(sender.update_scheduled, credentials, row["id"], changes),
-    )
-    _sync_record(repository, job, changes)
+    with _replacing(repository, user, job.id):
+        _guarded(
+            limiter,
+            user,
+            credentials,
+            partial(sender.update_scheduled, credentials, row["id"], changes),
+        )
+        _sync_record(repository, job, changes)
     log.info("mail_updated", send_id=job.id)
     return ok({})
 
@@ -392,19 +416,17 @@ def replace_panel_body(
     body: BodyRequest,
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
+    repository: Repository = Depends(get_repository),
     sender: SenderBackend = Depends(get_sender),
     limiter: FailureLimiter = Depends(get_mail_limiter),
 ) -> dict:
     credentials = _panel_credentials(body, settings)
     attachments = _decoded(body.attachments)
     source = {"blocks": body.blocks, "comment": body.comment, "review": body.review}
-    _guarded(
-        limiter,
-        user,
-        credentials,
-        partial(
-            sender.replace_body, credentials, body.schedule_id, body.html_body, attachments, source
-        ),
+    replace = partial(
+        sender.replace_body, credentials, body.schedule_id, body.html_body, attachments, source
     )
+    with _replacing(repository, user, body.schedule_id):
+        _guarded(limiter, user, credentials, replace)
     log.info("mail_body_replaced", send_id=body.schedule_id)
     return ok({})

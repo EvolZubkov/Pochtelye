@@ -1,10 +1,8 @@
 import threading
 import time
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-
-STRIPES = 64
 
 
 class FailureLimiter:
@@ -25,8 +23,8 @@ class FailureLimiter:
         self._window = window_seconds
         self._clock = clock
         self._failures: dict[str, deque[float]] = defaultdict(deque)
-        # Замков фиксированное число: ключи приходят снаружи и не должны раздувать память.
-        self._locks = tuple(threading.Lock() for _ in range(STRIPES))
+        self._running: Counter[str] = Counter()
+        self._changed = threading.Condition(threading.RLock())
 
     def _recent(self, key: str) -> deque[float]:
         failures = self._failures[key]
@@ -38,26 +36,46 @@ class FailureLimiter:
         return failures
 
     @contextmanager
-    def serialized(self, *keys: str) -> Iterator[None]:
-        """Попытки по одному ключу идут по очереди: параллельные не обгоняют счётчик."""
-        stripes = sorted({hash(key) % STRIPES for key in keys})
-        for index in stripes:
-            self._locks[index].acquire()
-        try:
-            yield
-        finally:
-            for index in reversed(stripes):
-                self._locks[index].release()
+    def attempt(self, *keys: tuple[str, int | None]) -> Iterator[bool]:
+        """Разрешение на попытку по ключам (ключ, свой предел); False, если ключ заблокирован.
 
-    def is_blocked(self, key: str, limit: int | None = None) -> bool:
-        return len(self._recent(key)) >= (limit or self._max_failures)
+        Одновременно идёт не больше попыток, чем осталось неудач до блокировки: параллельные
+        запросы не обгоняют счётчик, а долгая операция не держит остальные. Неудачу надо
+        записать до выхода из блока.
+        """
+        limits = {key: limit or self._max_failures for key, limit in keys}
+        with self._changed:
+            while True:
+                failures = {key: len(self._recent(key)) for key in limits}
+                if any(failures[key] >= limit for key, limit in limits.items()):
+                    allowed = False
+                    break
+                if all(failures[k] + self._running[k] < limit for k, limit in limits.items()):
+                    allowed = True
+                    self._running.update(limits.keys())
+                    break
+                self._changed.wait()
+        try:
+            yield allowed
+        finally:
+            if allowed:
+                with self._changed:
+                    self._running.subtract(limits.keys())
+                    self._running = +self._running  # без нулевых записей
+                    self._changed.notify_all()
+
+    def is_blocked(self, key: str) -> bool:
+        with self._changed:
+            return len(self._recent(key)) >= self._max_failures
 
     def record_failure(self, key: str) -> None:
-        self._recent(key)
-        self._failures[key].append(self._clock())
-        # Ключи приходят из непроверенного JWT: без потолка поток случайных sub раздул бы память.
-        while len(self._failures) > self._max_keys:
-            self._failures.pop(next(iter(self._failures)))
+        with self._changed:
+            self._recent(key)
+            self._failures[key].append(self._clock())
+            # Ключи приходят из непроверенного JWT: без потолка случайные sub раздули бы память.
+            while len(self._failures) > self._max_keys:
+                self._failures.pop(next(iter(self._failures)))
 
     def reset(self, key: str) -> None:
-        self._failures.pop(key, None)
+        with self._changed:
+            self._failures.pop(key, None)

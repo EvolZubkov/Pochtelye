@@ -6,8 +6,10 @@ from pydantic import Field, field_validator
 
 from app import permissions
 from app.access import Access, get_access
+from app.approvers import is_reviewing
 from app.block_sanitizer import clean_blocks
-from app.deps import get_current_user, get_repository
+from app.config import Settings
+from app.deps import get_current_user, get_repository, get_settings
 from app.envelope import CamelModel, Envelope, ok
 from app.errors import AppError
 from app.repository import (
@@ -117,7 +119,7 @@ def _audiences_for_shared(
 
 
 def _load_readable(
-    repository: Repository, user: User, access: Access, template_id: str
+    repository: Repository, user: User, access: Access, settings: Settings, template_id: str
 ) -> Template:
     template = repository.get_template(template_id)
     if template is None:
@@ -126,7 +128,7 @@ def _load_readable(
         user, template, access.shared_categories, access.audience_scope
     )
     # Согласующему чужой личный шаблон открыт, пока его запрос ждёт решения.
-    if not readable and not repository.has_pending_approval(template_id, user.id):
+    if not readable and not is_reviewing(user, template, repository, settings):
         raise permissions.not_found()
     return template
 
@@ -153,8 +155,9 @@ def get_template(
     user: User = Depends(get_current_user),
     access: Access = Depends(get_access),
     repository: Repository = Depends(get_repository),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
-    return ok(_full_dto(_load_readable(repository, user, access, template_id)))
+    return ok(_full_dto(_load_readable(repository, user, access, settings, template_id)))
 
 
 @router.post("", response_model=Envelope, status_code=201)
@@ -191,10 +194,11 @@ def update_template(
     user: User = Depends(get_current_user),
     access: Access = Depends(get_access),
     repository: Repository = Depends(get_repository),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
-    existing = _load_readable(repository, user, access, template_id)
+    existing = _load_readable(repository, user, access, settings, template_id)
     allowed = permissions.can_modify_template(user, existing, access.audience_id)
-    approving = not allowed and repository.has_pending_approval(template_id, user.id)
+    approving = not allowed and is_reviewing(user, existing, repository, settings)
     permissions.require(allowed or approving)
     changes = body.model_dump(exclude_unset=True)
     expected = changes.pop("expected_updated_at", None)
@@ -227,8 +231,9 @@ def delete_template(
     user: User = Depends(get_current_user),
     access: Access = Depends(get_access),
     repository: Repository = Depends(get_repository),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
-    existing = _load_readable(repository, user, access, template_id)
+    existing = _load_readable(repository, user, access, settings, template_id)
     permissions.require(permissions.can_modify_template(user, existing, access.audience_id))
     if not repository.delete_template(template_id):
         raise permissions.not_found()

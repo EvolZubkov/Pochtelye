@@ -135,9 +135,11 @@ const ApprovalPanel = (() => {
             if (current.updatedAt !== state.version) throw new Error(OUTDATED);
             return;
         }
+        const preview = await window.pochtelyeThumbnail?.(UserAppState.blocks);
         const saved = await request('PATCH', path, {
             blocks: UserAppState.blocks,
             expectedUpdatedAt: state.version,
+            ...(preview ? { preview } : {}),
         });
         state.version = saved.updatedAt;
         UserAppState.isDirty = false;
@@ -223,7 +225,7 @@ const ApprovalPanel = (() => {
         // Версия шаблона, которую человек видит на холсте.
         const version = UserAppState.currentTemplate?.updated;
         state = { approval, reviewer, onDone, version, notes: approval.notes || [], buttons: [], target: null };
-        const status = { pending: 'Ждёт решения', revision: 'На доработке', approved: 'Согласовано', rejected: 'Отклонено' }[approval.status];
+        const status = { pending: 'Ждёт решения', revision: 'На доработке', approved: 'Согласовано', rejected: 'Отклонено', withdrawn: 'Отозвано' }[approval.status];
         // Середина прокручивается, решения всегда на виду внизу.
         const body = element('div', 'approval-body');
         const footer = element('div', 'approval-footer');

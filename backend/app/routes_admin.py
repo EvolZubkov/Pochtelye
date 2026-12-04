@@ -354,8 +354,12 @@ def delete_audience(audience_id: str, repository: Repository = Depends(get_repos
     if (
         repository.count_users_by_audience(audience_id) > 0
         or repository.count_groups_by_audience(audience_id) > 0
+        # Привязка к удалённой аудитории скрыла бы шаблон и не дала бы его изменить.
+        or repository.count_templates_by_audience(audience_id) > 0
     ):
-        raise AppError("audience_in_use", "Аудитория используется пользователями или группами", 409)
+        raise AppError(
+            "audience_in_use", "Аудитория используется пользователями, группами или шаблонами", 409
+        )
     repository.delete_audience(audience_id)
     return ok({"id": audience_id})
 

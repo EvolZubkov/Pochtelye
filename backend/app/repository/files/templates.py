@@ -68,6 +68,15 @@ class TemplatesFiles:
         return TemplatePage(items=items, total=len(found))
 
     @locked
+    def count_templates_by_audience(self, audience_id: str) -> int:
+        bound = self._templates.find(
+            lambda r: alive(r)
+            and r["scope"] == TemplateScope.SHARED.value
+            and audience_id in (r.get("audience_ids") or ())
+        )
+        return len(list(bound))
+
+    @locked
     def get_template(self, template_id: str) -> Template | None:
         record = self._active_template(template_id)
         return to_template(record) if record else None

@@ -112,6 +112,21 @@ class ApprovalsFiles:
             self._approvals.save({**record, "seen_at": encode_time(now)})
 
     @locked
+    def withdraw_approval(self, approval_id: str, now: datetime) -> Approval | None:
+        record = self._approvals.get(approval_id)
+        open_statuses = (ApprovalStatus.PENDING.value, ApprovalStatus.REVISION.value)
+        if record is None or record["status"] not in open_statuses:
+            return None
+        stamp = encode_time(now)
+        withdrawn = {
+            **record,
+            "status": ApprovalStatus.WITHDRAWN.value,
+            "decided_at": stamp,
+            "seen_at": stamp,
+        }
+        return to_approval(self._approvals.save(withdrawn))
+
+    @locked
     def has_pending_approval(self, template_id: str, approver_id: str) -> bool:
         return bool(
             list(
