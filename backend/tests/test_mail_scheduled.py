@@ -220,9 +220,7 @@ def test_refresh_reports_a_failure_of_the_own_mailbox(client, sender, repository
 # --- отмена -------------------------------------------------------------------------------
 
 
-def test_cancel_removes_the_letter_from_the_mailbox_and_the_record(
-    client, sender, repository, me
-):
+def test_cancel_removes_the_letter_from_the_mailbox_and_the_record(client, sender, repository, me):
     job = _job(repository, me)
 
     response = client.post(f"/api/mail/sends/{job.id}/cancel", json={"connection": CONNECTION})
@@ -266,8 +264,9 @@ def test_other_people_and_finished_sends_cannot_be_canceled(client, sender, repo
     meeting = _job(repository, me, kind=SendKind.MEETING)
 
     codes = [
-        client.post(f"/api/mail/sends/{j.id}/cancel", json={"connection": CONNECTION})
-        .json()["error"]["code"]
+        client.post(f"/api/mail/sends/{j.id}/cancel", json={"connection": CONNECTION}).json()[
+            "error"
+        ]["code"]
         for j in (foreign, done, meeting)
     ]
 
@@ -361,6 +360,7 @@ def test_a_replacement_that_lost_the_letter_marks_the_record_failed(
 
     sender.update_scheduled = lost
     sender.replace_body = lost
+    sender.list_scheduled = lambda credentials: [{"id": "item", "scheduleId": job.id}]
     common = {"connection": CONNECTION, "scheduleId": job.id}
     requests = {
         "update": {**common, "id": "item", "subject": "Тема", "to": ["a@rt.ru"], "sendAt": FUTURE},

@@ -19,9 +19,7 @@ def _enable(client, *subs):
     ).json()["data"]["id"]
     for sub in subs:
         user_id = client.get("/api/me", headers=_as(sub)).json()["data"]["id"]
-        client.patch(
-            f"/api/admin/users/{user_id}", json={"groupId": group}, headers=_as(ADMIN_SUB)
-        )
+        client.patch(f"/api/admin/users/{user_id}", json={"groupId": group}, headers=_as(ADMIN_SUB))
 
 
 def _id(client, sub):
@@ -83,8 +81,11 @@ def test_request_reaches_the_approver_who_can_read_and_edit_it(multi_client):
 
     incoming = multi_client.get("/api/approvals?box=incoming", headers=_as(EDITOR_SUB)).json()
     read = multi_client.get(url, headers=_as(EDITOR_SUB))
+    version = read.json()["data"]["updatedAt"]
     edit = multi_client.patch(
-        url, json={"blocks": [], "name": "Подмена"}, headers=_as(EDITOR_SUB)
+        url,
+        json={"blocks": [], "name": "Подмена", "expectedUpdatedAt": version},
+        headers=_as(EDITOR_SUB),
     )
     stranger = multi_client.get(url, headers=_as(OTHER_EDITOR_SUB))
     delete = multi_client.delete(url, headers=_as(EDITOR_SUB))
@@ -177,9 +178,12 @@ def test_own_personal_template_is_approved_itself_and_edited_in_place(multi_clie
     ).json()["data"]["id"]
 
     created = _request(multi_client, templateId=mine).json()["data"]
+    version = multi_client.get(f"/api/templates/{mine}", headers=_as(EDITOR_SUB)).json()["data"][
+        "updatedAt"
+    ]
     multi_client.patch(
         f"/api/templates/{mine}",
-        json={"blocks": [{"id": 7, "type": "text"}]},
+        json={"blocks": [{"id": 7, "type": "text"}], "expectedUpdatedAt": version},
         headers=_as(EDITOR_SUB),
     )
     owner_view = multi_client.get(f"/api/templates/{mine}", headers=_as(USER_SUB)).json()["data"]
@@ -326,3 +330,17 @@ def test_an_audience_with_bound_templates_cannot_be_deleted(multi_client):
 
     assert refused.json()["error"]["code"] == "audience_in_use"
     assert allowed.status_code == 200
+
+
+def test_decision_about_an_outdated_version_is_refused(multi_client):
+    _enable(multi_client, USER_SUB)
+    approval = _request(multi_client).json()["data"]
+    template_id = approval["templateId"]
+
+    refused = _decide(multi_client, approval["id"], expectedUpdatedAt="2000-01-01T00:00:00+00:00")
+    current = multi_client.get(f"/api/templates/{template_id}", headers=_as(USER_SUB)).json()
+    accepted = _decide(multi_client, approval["id"], expectedUpdatedAt=current["data"]["updatedAt"])
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "template_changed"
+    assert accepted.status_code == 200

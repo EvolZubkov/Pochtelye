@@ -62,6 +62,7 @@ class UserDto(CamelModel):
     created_at: str
     last_seen_at: str | None
     invite_expires_at: str | None
+    mail_login_bound: bool
 
 
 class UserCreate(CamelModel):
@@ -100,6 +101,7 @@ def _user_dto(user: User) -> dict:
         created_at=user.created_at.isoformat(),
         last_seen_at=_iso(user.last_seen_at),
         invite_expires_at=_iso(user.invite_expires_at),
+        mail_login_bound=user.mail_login is not None,
     ).model_dump(by_alias=True, mode="json")
 
 
@@ -233,6 +235,20 @@ def update_user(
         updated = repository.update_user(user_id, changes)
     except DuplicateEmailError as exc:
         raise _duplicate_email() from exc
+    if updated is None:
+        raise _user_not_found()
+    return ok(_user_dto(updated))
+
+
+@router.post("/users/{user_id}/reset-mail-login", response_model=Envelope)
+def reset_mail_login(
+    user_id: str,
+    admin: User = Depends(require_manager),
+    repository: Repository = Depends(get_repository),
+) -> dict:
+    """Снимает закреплённый почтовый логин: следующий успешный вход закрепит новый."""
+    _managed_user(repository, admin, user_id)
+    updated = repository.update_user(user_id, {"mail_login": None})
     if updated is None:
         raise _user_not_found()
     return ok(_user_dto(updated))

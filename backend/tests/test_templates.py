@@ -57,9 +57,9 @@ def test_editor_cannot_change_shared_for_everyone_unless_author(multi_client):
 
 def _audience(client, name):
     body = {"name": name, "profile": {"name": name, "blocks": {"text": {"enabled": True}}}}
-    return client.post(
-        "/api/admin/audiences", json=body, headers=_as(ADMIN_SUB)
-    ).json()["data"]["id"]
+    return client.post("/api/admin/audiences", json=body, headers=_as(ADMIN_SUB)).json()["data"][
+        "id"
+    ]
 
 
 def _put_in_audience(client, sub, audience_id):
@@ -85,9 +85,12 @@ def test_shared_template_is_visible_only_to_its_audiences(multi_client):
     assert {only_b2c["id"], everyone["id"]} <= _names(multi_client, EDITOR_SUB)
     assert only_b2c["id"] not in _names(multi_client, OTHER_EDITOR_SUB)
     assert everyone["id"] in _names(multi_client, OTHER_EDITOR_SUB)
-    assert multi_client.get(
-        f"/api/templates/{only_b2c['id']}", headers=_as(OTHER_EDITOR_SUB)
-    ).status_code == 404
+    assert (
+        multi_client.get(
+            f"/api/templates/{only_b2c['id']}", headers=_as(OTHER_EDITOR_SUB)
+        ).status_code
+        == 404
+    )
     assert only_b2c["id"] in _names(multi_client, ADMIN_SUB)
 
 
@@ -347,3 +350,61 @@ def test_me_reports_the_audience_the_api_judges_by(multi_client):
 
     assert default is not None
     assert moved == b2c
+
+
+def test_template_remembers_who_saved_it_last(multi_client):
+    created = _create(multi_client, EDITOR_SUB).json()["data"]
+    assert created["updatedBy"] == EDITOR_SUB
+
+    response = multi_client.patch(
+        f"/api/templates/{created['id']}", json={"name": "Правка"}, headers=_as(EDITOR_SUB)
+    )
+
+    assert response.json()["data"]["updatedBy"] == EDITOR_SUB
+
+
+def test_a_stale_save_is_refused_by_the_repository_too(repository):
+    from app.repository import NewTemplate, StaleVersionError, TemplateScope
+
+    made = repository.create_template(
+        NewTemplate("s1", TemplateScope.PERSONAL, "Т", "", ({"id": 1},))
+    )
+    repository.update_template(made.id, {"name": "Первая правка", "updated_by": "s2"})
+
+    with pytest.raises(StaleVersionError):
+        repository.update_template(made.id, {"name": "Вторая"}, expected_updated_at=made.updated_at)
+    fresh = repository.get_template(made.id)
+    saved = repository.update_template(
+        made.id, {"name": "Третья"}, expected_updated_at=fresh.updated_at
+    )
+
+    assert saved.name == "Третья"
+    assert saved.updated_by == "s2"
+
+
+def test_saving_blocks_without_a_version_is_refused(multi_client):
+    template_id = _create(multi_client, EDITOR_SUB).json()["data"]["id"]
+
+    response = multi_client.patch(
+        f"/api/templates/{template_id}", json={"blocks": []}, headers=_as(EDITOR_SUB)
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "version_required"
+
+
+def test_saving_over_a_newer_version_is_a_conflict(multi_client):
+    created = _create(multi_client, EDITOR_SUB).json()["data"]
+    url = f"/api/templates/{created['id']}"
+    first = {"blocks": [{"id": 2}], "expectedUpdatedAt": created["updatedAt"]}
+    multi_client.patch(url, json=first, headers=_as(EDITOR_SUB))
+
+    late = multi_client.patch(
+        url,
+        json={"blocks": [{"id": 3}], "expectedUpdatedAt": created["updatedAt"]},
+        headers=_as(EDITOR_SUB),
+    )
+
+    assert late.status_code == 409
+    assert late.json()["error"]["code"] == "template_changed"
+    assert multi_client.get(url, headers=_as(EDITOR_SUB)).json()["data"]["blocks"] == [{"id": 2}]

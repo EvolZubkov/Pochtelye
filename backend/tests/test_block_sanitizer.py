@@ -188,3 +188,38 @@ def test_addresses_and_images_stay_untouched():
     }
 
     assert _clean(**settings) == settings
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        " " * 400 + "javascript:alert(1)",
+        "j" + "\t" * 400 + "avascript:alert(1)",
+        "&#" + "0" * 400 + "106;avascript:alert(1)",
+    ],
+)
+def test_script_addresses_padded_past_any_window_are_dropped(value):
+    assert _clean(url=value, clickUrl=value) == {"url": "", "clickUrl": ""}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "&lt;img src<i></i>=x onerror<i></i>=window.PWNED=1&gt;",
+        "&lt;img src=x onerror&#61;window.PWNED=1&gt;",
+        "&lt;script&gt;window.PWNED=1&lt;/script&gt;",
+    ],
+)
+def test_entities_that_the_editor_could_turn_back_into_tags_are_defanged(value):
+    for key in ("content", "items", "title"):
+        cleaned = _clean(**{key: value})[key]
+
+        assert "&lt;img" not in cleaned and "&lt;script" not in cleaned
+        assert "onerror&#61;" not in cleaned
+        assert _clean(**{key: cleaned})[key] == cleaned
+
+
+def test_a_typed_less_than_sign_is_still_readable():
+    cleaned = _clean(content="<p>если 2 &lt; 3</p>")["content"]
+
+    assert cleaned == "<p>если 2 &lt; 3</p>"

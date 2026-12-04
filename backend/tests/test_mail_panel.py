@@ -241,6 +241,7 @@ def _update(client, **changes):
 
 
 def test_update_sends_new_subject_recipients_and_utc_time(client, sender):
+    sender.rows = [_row()]
     response = _update(client)
 
     assert response.status_code == 200
@@ -252,8 +253,9 @@ def test_update_sends_new_subject_recipients_and_utc_time(client, sender):
 
 def test_update_keeps_the_record_in_step(client, sender, repository, me):
     job = _job(repository, me)
+    sender.rows = [_row(schedule_id=job.id)]
 
-    _update(client, scheduleId=job.id)
+    _update(client)
 
     record = repository.get_send_job(job.id)
     assert record.subject == "Новая тема"
@@ -308,6 +310,7 @@ def test_missing_source_is_reported(client, sender, source):
 
 
 def test_body_is_replaced_together_with_its_source(client, sender):
+    sender.rows = [_row(schedule_id="job-1")]
     blocks = [{"type": "text", "content": "Новый"}]
     attachment = {"name": "a.txt", "content": "aGk=", "mimeType": "text/plain"}
 
@@ -345,7 +348,9 @@ def test_empty_bodies_are_refused(client, sender, fields):
 
 
 def test_body_failure_is_reported_with_its_code(client, sender):
-    sender.error = MailError("mail_replace_failed")
+    sender.rows = [_row(schedule_id="job-1")]
+    sender.error = None
+    sender.replace_body = lambda *a, **k: (_ for _ in ()).throw(MailError("mail_replace_failed"))
 
     response = _post(
         client, "body", scheduleId="job-1", htmlBody="<p>x</p>", blocks=[{"type": "text"}]
@@ -448,3 +453,103 @@ def test_bad_update_by_job_does_not_touch_the_mailbox(client, sender, repository
 
     assert response.json()["error"]["code"] == "subject_required"
     assert sender.calls == []
+
+
+def test_update_takes_the_record_from_the_mailbox_not_from_the_browser(
+    client, sender, repository, me
+):
+    mine = _job(repository, me)
+    sender.rows = [_row(schedule_id=mine.id)]
+
+    _update(client, scheduleId="someone-elses-record")
+
+    assert repository.get_send_job(mine.id).subject == "Новая тема"
+
+
+def test_update_of_a_letter_missing_from_the_mailbox_is_a_conflict(client, sender):
+    sender.rows = []
+
+    response = _update(client)
+
+    assert response.status_code == 409
+    assert not any(call[0] == "update" for call in sender.calls)
+
+
+def test_a_user_without_the_function_cannot_change_scheduled_letters(repository, sender):
+    from app.repository import NewUser, Role
+    from tests.conftest import HeaderIdentityProvider
+
+    audience = repository.create_audience(
+        "Закрытая", {"blocks": {}, "features": {"exchange_send": False}}, True
+    )
+    user = repository.create_user(
+        NewUser(email="v@rt.ru", role=Role.EDITOR, sub="user-1", audience_id=audience.id)
+    )
+    job = _job(repository, user)
+    sender.rows = [_row(schedule_id=job.id)]
+    settings = Settings(env="prod", database_url="sqlite:///:memory:", static_dir=None)
+    app = create_app(
+        settings,
+        repository=repository,
+        platform_client=StubPlatformClient(),
+        identity_provider=HeaderIdentityProvider(),
+        sender=sender,
+    )
+    client = TestClient(app)
+    head = {"x-test-sub": "user-1"}
+    connection = {
+        "server": "cas.rt.ru",
+        "login": "pr\ivanov",
+        "password": "p",
+        "email": "ivanov@rt.ru",
+    }
+    update = {"id": "item-1", "subject": "Т", "to": ["a@rt.ru"], "sendAt": LATER}
+
+    codes = [
+        client.post(
+            "/api/mail/scheduled/update", json={"connection": connection, **update}, headers=head
+        ),
+        client.post(
+            f"/api/mail/sends/{job.id}/update",
+            json={"connection": connection, **update},
+            headers=head,
+        ),
+        client.post(
+            "/api/mail/scheduled/body",
+            json={
+                "connection": connection,
+                "scheduleId": job.id,
+                "htmlBody": "<p>x</p>",
+                "blocks": [{"type": "text"}],
+            },
+            headers=head,
+        ),
+    ]
+
+    assert [c.status_code for c in codes] == [403, 403, 403]
+    assert not any(call[0] in ("update", "body") for call in sender.calls)
+
+
+def test_cancel_of_a_letter_being_sent_is_busy_not_canceled(client, sender, repository, me):
+    from app.inflight import letters_in_flight
+
+    job = _job(repository, me)
+    sender.error = MailError("mail_scheduled_gone")
+
+    with letters_in_flight.hold(job.id):
+        response = _post(client, "cancel", id="item-1", scheduleId=job.id)
+
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "mail_busy"
+    assert repository.get_send_job(job.id).status == SendStatus.SCHEDULED
+
+
+def test_body_of_a_letter_not_in_the_mailbox_is_refused(client, sender):
+    sender.rows = [_row(schedule_id="other")]
+
+    response = _post(
+        client, "body", scheduleId="job-1", htmlBody="<p>x</p>", blocks=[{"type": "text"}]
+    )
+
+    assert response.status_code == 409
+    assert not any(call[0] == "body" for call in sender.calls)

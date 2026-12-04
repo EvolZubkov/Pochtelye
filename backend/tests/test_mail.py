@@ -136,17 +136,73 @@ def _login(login):
     return {**BODY, "login": login}
 
 
-def test_success_with_own_account_does_not_unlock_guessing_another(repository):
+BS = chr(92)  # обратный слэш: «домен\\имя»
+
+
+def test_own_login_is_bound_after_the_first_success_and_others_are_refused(repository):
     sender = FakeSender()
     client = _client(repository, sender)
-    codes = []
-    for _ in range(4):
-        sender.error = MailError("mail_auth_failed")
-        codes.append(client.post("/api/mail/check", json=_login("pr\victim")).json()["error"])
-        sender.error = None
-        client.post("/api/mail/check", json=BODY)
+    client.post("/api/mail/check", json=BODY)
+    sender.error = MailError("mail_auth_failed")
 
-    assert [e["code"] for e in codes] == ["mail_auth_failed"] * 3 + ["too_many_attempts"]
+    other = client.post("/api/mail/check", json=_login(f"pr{BS}victim"))
+
+    assert other.status_code == 403
+    assert other.json()["error"]["code"] == "mail_login_mismatch"
+    assert len(sender.checked) == 1  # чужой логин до почты не дошёл
+
+
+def test_the_same_login_in_any_spelling_is_still_the_own_one(repository):
+    sender = FakeSender()
+    client = _client(repository, sender)
+    client.post("/api/mail/check", json=BODY)
+
+    spellings = [f"PR.EXAMPLE{BS}IVANOV", "ivanov@rt.ru", "Ivanov"]
+    codes = [client.post("/api/mail/check", json=_login(name)).status_code for name in spellings]
+
+    assert codes == [200, 200, 200]
+
+
+def test_before_binding_every_spelling_counts_against_one_account(repository):
+    sender = FakeSender(MailError("mail_auth_failed"))
+    client = _client(repository, sender)
+    names = [f"pr{BS}victim", f"PR.EXAMPLE{BS}VICTIM", "victim@rt.ru", "victim", f"pr{BS}victim"]
+    names += [f"pr{BS}\u017fidorov"] * 3 + [f"pr{BS}sidorov"] * 3
+
+    codes = [client.post("/api/mail/check", json=_login(n)).json()["error"]["code"] for n in names]
+
+    assert codes[:3] == ["mail_auth_failed"] * 3
+    assert codes[3:5] == ["too_many_attempts"] * 2
+    assert len(sender.checked) == 3 + 3  # victim 3, потом sidorov 3 (ſ и s — одна запись)
+
+
+def test_an_admin_can_release_the_bound_login(repository):
+    from app.repository import NewUser, Role
+    from tests.conftest import ADMIN_SUB, USER_SUB, HeaderIdentityProvider
+
+    settings = Settings(env="prod", database_url="sqlite:///:memory:", static_dir=None)
+    repository.create_user(NewUser(email="admin@rt.ru", role=Role.ADMIN, sub=ADMIN_SUB))
+    user = repository.create_user(NewUser(email="user@rt.ru", role=Role.USER, sub=USER_SUB))
+    app = create_app(
+        settings,
+        repository=repository,
+        platform_client=StubPlatformClient(),
+        identity_provider=HeaderIdentityProvider(),
+        sender=FakeSender(),
+    )
+    client = TestClient(app)
+    as_user, as_admin = {"x-test-sub": USER_SUB}, {"x-test-sub": ADMIN_SUB}
+    client.post("/api/mail/check", json=BODY, headers=as_user)
+    bound = repository.get_user(user.id).mail_login
+    refused = client.post("/api/mail/check", json=_login("petrov"), headers=as_user)
+
+    released = client.post(f"/api/admin/users/{user.id}/reset-mail-login", headers=as_admin)
+    again = client.post("/api/mail/check", json=_login("petrov"), headers=as_user)
+
+    assert bound == "ivanov"
+    assert refused.json()["error"]["code"] == "mail_login_mismatch"
+    assert released.status_code == 200 and again.status_code == 200
+    assert repository.get_user(user.id).mail_login == "petrov"
 
 
 def test_guessing_across_many_accounts_is_limited_per_user(repository):
@@ -278,6 +334,7 @@ def test_server_certificate_is_always_verified(monkeypatch):
 
 def test_extra_certificate_authority_can_be_added(monkeypatch):
     loaded: list = []
+
     def remember(self, cafile=None, **_):
         loaded.append(cafile)
 

@@ -98,9 +98,7 @@ def _meeting(**changes) -> dict:
 def _jobs(repository):
     from app.repository import SendJobFilter
 
-    page = repository.list_send_jobs(
-        SendJobFilter(), tuple(SendStatus), 1, 50, ascending=True
-    )
+    page = repository.list_send_jobs(SendJobFilter(), tuple(SendStatus), 1, 50, ascending=True)
     return [repository.get_send_job(item.id) for item in page.items]
 
 

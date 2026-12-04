@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from app.repository.base import (
     AudienceScope,
     NewTemplate,
@@ -6,11 +8,12 @@ from app.repository.base import (
     TemplateScope,
     TemplateSummary,
 )
+from app.repository.errors import StaleVersionError
 from app.repository.files.base import alive, locked
 from app.repository.files.store import decode_time, encode_time
 from app.repository.models import new_id, utcnow
 
-_TEMPLATE_EDITABLE = ("name", "category", "blocks", "preview", "audience_ids")
+_TEMPLATE_EDITABLE = ("name", "category", "blocks", "preview", "audience_ids", "updated_by")
 
 
 def _summary_fields(record: dict) -> dict:
@@ -22,6 +25,7 @@ def _summary_fields(record: dict) -> dict:
         "category": record["category"],
         "preview": record["preview"],
         "audience_ids": tuple(record.get("audience_ids") or ()),
+        "updated_by": record.get("updated_by") or record["owner_sub"],
         "created_at": decode_time(record["created_at"]),
         "updated_at": decode_time(record["updated_at"]),
     }
@@ -70,9 +74,11 @@ class TemplatesFiles:
     @locked
     def count_templates_by_audience(self, audience_id: str) -> int:
         bound = self._templates.find(
-            lambda r: alive(r)
-            and r["scope"] == TemplateScope.SHARED.value
-            and audience_id in (r.get("audience_ids") or ())
+            lambda r: (
+                alive(r)
+                and r["scope"] == TemplateScope.SHARED.value
+                and audience_id in (r.get("audience_ids") or ())
+            )
         )
         return len(list(bound))
 
@@ -93,6 +99,7 @@ class TemplatesFiles:
             "blocks": list(new.blocks),
             "preview": new.preview,
             "audience_ids": list(new.audience_ids),
+            "updated_by": new.owner_sub,
             "created_at": now,
             "updated_at": now,
             "deleted_at": None,
@@ -100,10 +107,17 @@ class TemplatesFiles:
         return to_template(self._templates.save(record))
 
     @locked
-    def update_template(self, template_id: str, changes: dict) -> Template | None:
+    def update_template(
+        self, template_id: str, changes: dict, expected_updated_at: datetime | None = None
+    ) -> Template | None:
         record = self._active_template(template_id)
         if record is None:
             return None
+        if (
+            expected_updated_at is not None
+            and decode_time(record["updated_at"]) != expected_updated_at
+        ):
+            raise StaleVersionError
         values = {key: changes[key] for key in _TEMPLATE_EDITABLE if key in changes}
         if "audience_ids" in values:
             values["audience_ids"] = list(values["audience_ids"])

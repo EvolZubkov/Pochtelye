@@ -57,3 +57,18 @@ def test_api_docs_keep_working_for_the_developer_only(repository, static_dir):
 
     assert "content-security-policy" not in dev.headers
     assert "content-security-policy" in prod.headers
+
+
+@pytest.mark.parametrize("path", ["/editor/..%2Findex.html", "/editor/%2e%2e/index.html"])
+def test_a_path_that_climbs_out_of_the_editor_gets_the_strict_policy(repository, static_dir, path):
+    response = _client(repository, static_dir).get(path)
+
+    assert _directives(response)["script-src"] == "'self'"
+
+
+@pytest.mark.parametrize("path", ["/x/../editor/index.html", "/editor/../index.html"])
+def test_only_paths_that_start_and_stay_in_the_editor_count_as_editor(path):
+    from app.security_headers import _is_editor_page
+
+    assert _is_editor_page(path) is False
+    assert _is_editor_page("/editor/index.html") is True

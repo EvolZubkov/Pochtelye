@@ -256,20 +256,15 @@ def main() -> int:
     parser.add_argument("--user", required=True, help=r"логин, например pr\ivanov.ivan")
     parser.add_argument("--server", default=DEFAULT_SERVER)
     parser.add_argument(
-        "--insecure",
-        action="store_true",
-        help="не проверять сертификат сервера (только в сети компании)",
+        "--ca-file",
+        help="файл с корневым сертификатом компании (PEM); проверка сертификата всегда включена",
     )
     args = parser.parse_args()
     sys.stdout.reconfigure(errors="replace")
 
-    if args.insecure:
-        import urllib3
-        from exchangelib.protocol import BaseProtocol, NoVerifyHTTPAdapter
+    from app.mail.exchange import configure_exchange
 
-        BaseProtocol.HTTP_ADAPTER_CLS = NoVerifyHTTPAdapter
-        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-        print("Внимание: сертификат сервера не проверяется.")
+    configure_exchange(args.ca_file)
 
     register_properties()
     password = getpass.getpass("Пароль Exchange (не отображается): ")

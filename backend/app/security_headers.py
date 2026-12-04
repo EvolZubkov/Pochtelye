@@ -4,6 +4,8 @@
 скрипты и сетевые запросы разрешены только свои, а страницы нельзя встроить в чужой сайт.
 """
 
+import posixpath
+
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
@@ -43,6 +45,12 @@ COMMON_HEADERS = {
 }
 
 
+def _is_editor_page(path: str) -> bool:
+    """Мягкая политика только для настоящих страниц редактора, а не для `/editor/../x`."""
+    flat = path.replace("\\", "/")
+    return flat.startswith(EDITOR_PREFIX) and posixpath.normpath(flat).startswith(EDITOR_PREFIX)
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     def __init__(self, app, allow_docs: bool = False) -> None:
         super().__init__(app)
@@ -52,7 +60,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         path = request.scope["path"]
         response.headers.update(COMMON_HEADERS)
-        if not (self._allow_docs and path.startswith(DOCS_PATHS)):
-            editor = path.startswith(EDITOR_PREFIX)
+        if not (self._allow_docs and path in DOCS_PATHS):
+            editor = _is_editor_page(path)
             response.headers["Content-Security-Policy"] = EDITOR_POLICY if editor else APP_POLICY
         return response

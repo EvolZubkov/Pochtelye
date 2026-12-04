@@ -24,7 +24,8 @@
 
     const MARKUP = /<[a-zA-Z!/?]/;
     const TAG_OR_QUOTE = /(<(?:[^<>"']|"[^"]*"|'[^']*')*>)|(["'`])/g;
-    const HANDLER = /(\bon[a-z]{3,}\s*)=/gi;
+    const HANDLER = /(\bon[a-z]{3,}\s*)(?:=|&#0*61;|&#x0*3d;|&equals;)/gi;
+    const TAG_ENTITY = /&lt;(?=[a-zA-Z/!?])/gi;
     const IGNORED_IN_SCHEME = /[\x00-\x20]/g;
     const SCRIPT_SCHEME = /^(javascript|vbscript):|^data:(?!image\/)/i;
     const BASE64_IMAGE = /^data:image\/[\w.+-]+;base64,[A-Za-z0-9+/]*={0,2}$/;
@@ -54,15 +55,21 @@
     }
 
     function runsScript(value) {
-        return SCRIPT_SCHEME.test(decode(value.slice(0, 300)).replace(IGNORED_IN_SCHEME, ''));
+        // Значение читается целиком: дописанные в начало пробелы и нули не сдвигают схему.
+        return SCRIPT_SCHEME.test(decode(value).replace(IGNORED_IN_SCHEME, ''));
     }
 
     // Знак «=» заменяется похожим: текст читается так же, обработчиком не становится.
     const withoutHandlers = (value) => value.replace(HANDLER, '$1\uff1d');
 
+    // «&lt;img» редактор мог бы превратить обратно в тег; невидимый знак после «<» не даёт.
+    const defanged = (value) => value.replace(TAG_ENTITY, '&lt;\u200b');
+
     function richText(value) {
-        return withoutHandlers(
-            cleanMarkup(value).replace(TAG_OR_QUOTE, (match, tag) => tag || QUOTE_ENTITIES[match]),
+        return defanged(
+            withoutHandlers(
+                cleanMarkup(value).replace(TAG_OR_QUOTE, (match, tag) => tag || QUOTE_ENTITIES[match]),
+            ),
         );
     }
 
@@ -88,7 +95,7 @@
         if (PLAIN_URL.test(value)) return value;
         const marked = MARKUP.test(value);
         if (marked && RICH_KEYS.has(key)) return richText(value);
-        return withoutHandlers(typographic(marked ? textOnly(value) : value));
+        return defanged(withoutHandlers(typographic(marked ? textOnly(value) : value)));
     }
 
     /** Возвращает очищенное значение; объекты и массивы исправляет на месте. */

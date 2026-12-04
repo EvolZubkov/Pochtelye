@@ -93,7 +93,12 @@
         return (result.body && result.body.error && result.body.error.message) || 'Ошибка сервера';
     }
 
+    // Версия (updatedAt) каждого шаблона, которую видел редактор: правка уходит только поверх неё,
+    // чтобы сохранение не затёрло то, что успел изменить другой человек.
+    const knownVersions = new Map();
+
     function toLegacy(t) {
+        if (t.updatedAt) knownVersions.set(t.id, t.updatedAt);
         return {
             id: t.id,
             name: t.name,
@@ -152,6 +157,8 @@
         mail_recipient_not_found: 'Получатель не найден в адресной книге. Укажите адрес целиком.',
         mail_server_not_allowed: 'Этот сервер почты не разрешён.',
         too_many_attempts: 'Слишком много неверных паролей. Подождите 15 минут.',
+        mail_login_mismatch: 'К вашему профилю привязан другой логин почты. Если логин изменился, обратитесь к администратору.',
+        mail_busy: 'Предыдущие действия с почтой ещё выполняются. Повторите через несколько секунд.',
         mail_failed: 'Не удалось отправить. Повторите позже.',
         mail_meeting_bcc: 'У приглашения на встречу нет скрытой копии: перенесите эти адреса в «Кому» или уберите.',
         mail_scheduled_gone: 'Письма уже нет в «Исходящих»: оно ушло или удалено в почте.',
@@ -479,8 +486,11 @@
     }
 
     async function patchTemplate(id, changes) {
-        const result = await v3(`/api/templates/${encodeURIComponent(id)}`, jsonRequest('PATCH', changes));
+        const expected = knownVersions.get(id);
+        const payload = expected ? { ...changes, expectedUpdatedAt: expected } : changes;
+        const result = await v3(`/api/templates/${encodeURIComponent(id)}`, jsonRequest('PATCH', payload));
         if (!result.response.ok) return failure(errorMessage(result), result.response.status);
+        if (result.body.data && result.body.data.updatedAt) knownVersions.set(id, result.body.data.updatedAt);
         return json({ success: true });
     }
 
@@ -683,7 +693,10 @@
         const path = `/api/templates/${encodeURIComponent(id)}`;
         const found = await v3(path);
         const preview = found.response.ok ? await makeThumbnail(found.body.data.blocks) : null;
-        const saved = preview ? await v3(path, jsonRequest('PATCH', { preview })) : null;
+        const version = found.response.ok ? found.body.data.updatedAt : undefined;
+        const saved = preview
+            ? await v3(path, jsonRequest('PATCH', { preview, expectedUpdatedAt: version }))
+            : null;
         window.parent.postMessage(
             { type: 'pochtelye-thumbnail', id, saved: Boolean(saved?.response.ok) },
             window.location.origin,

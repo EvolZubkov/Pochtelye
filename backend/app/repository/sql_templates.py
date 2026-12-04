@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import defer
 
 from app.repository.base import (
@@ -12,9 +13,10 @@ from app.repository.base import (
     TemplateSummary,
 )
 from app.repository.convert import required_utc
+from app.repository.errors import StaleVersionError
 from app.repository.models import TemplateRow, utcnow
 
-_TEMPLATE_EDITABLE = ("name", "category", "blocks", "preview", "audience_ids")
+_TEMPLATE_EDITABLE = ("name", "category", "blocks", "preview", "audience_ids", "updated_by")
 
 
 def _summary_fields(row: TemplateRow) -> dict:
@@ -26,6 +28,7 @@ def _summary_fields(row: TemplateRow) -> dict:
         "category": row.category,
         "preview": row.preview,
         "audience_ids": tuple(row.audience_ids or ()),
+        "updated_by": row.updated_by,
         "created_at": required_utc(row.created_at),
         "updated_at": required_utc(row.updated_at),
     }
@@ -130,16 +133,30 @@ class TemplatesMixin:
                 blocks=list(new.blocks),
                 preview=new.preview,
                 audience_ids=list(new.audience_ids),
+                updated_by=new.owner_sub,
             )
             session.add(row)
             session.flush()
             return to_template(row)
 
-    def update_template(self, template_id: str, changes: dict) -> Template | None:
+    def update_template(
+        self, template_id: str, changes: dict, expected_updated_at: datetime | None = None
+    ) -> Template | None:
         with self._sessions.begin() as session:
+            # Пустая запись берёт блокировку на запись раньше чтения: проверка версии и сама
+            # запись не пускают между собой чужую правку.
+            session.execute(
+                update(TemplateRow)
+                .where(TemplateRow.id == template_id)
+                .values(updated_at=TemplateRow.updated_at)
+            )
             row = self._active_template(session, template_id)
             if row is None:
                 return None
+            if expected_updated_at is not None and (
+                required_utc(row.updated_at) != expected_updated_at
+            ):
+                raise StaleVersionError
             for key in _TEMPLATE_EDITABLE:
                 if key in changes:
                     value = changes[key]

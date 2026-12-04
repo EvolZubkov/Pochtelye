@@ -96,3 +96,10 @@ def test_token_with_oversized_sub_is_rejected(prod_client):
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "auth_invalid"
+
+
+def test_token_cannot_claim_a_dev_test_account(prod_client):
+    response = prod_client.get("/api/me", headers={"jwt": _token(sub="dev-as-root")})
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "auth_invalid"

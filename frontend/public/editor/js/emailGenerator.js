@@ -114,15 +114,7 @@ const EmailPreviewTheme = {
  * Проверяет и очищает URL от опасных схем
  */
 function sanitizeUrl(url) {
-    if (!url) return '#';
-    const trimmed = String(url).trim();
-
-    // Блокируем опасные схемы
-    if (/^(javascript|data|vbscript):/i.test(trimmed)) {
-        return '#';
-    }
-
-    return trimmed.replace(/"/g, '&quot;');
+    return TextSanitizer.safeUrl(url);
 }
 
 // ===== УТИЛИТЫ СТИЛЕЙ =====

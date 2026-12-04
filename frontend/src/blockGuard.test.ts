@@ -91,7 +91,9 @@ describe('block guard', () => {
   it('shows markup as text when the sanitizing library is missing', () => {
     const { guard } = load(null);
 
-    expect(guard.clean({ content: PROBE }).content.startsWith('&lt;img')).toBe(true);
+    const shown = guard.clean({ content: PROBE }).content;
+    expect(shown.startsWith('&lt;')).toBe(true);
+    expect(shown).not.toContain('<');
     expect(guard.clean(PROBE)).not.toContain('<');
   });
 
@@ -146,5 +148,29 @@ describe('block guard against split and encoded attacks', () => {
     const kept = { url: 'https://rt.ru/?online=1', src: 'data:image/png;base64,AAAonAbc=' };
 
     expect(guard.clean({ ...kept })).toEqual(kept);
+  });
+});
+
+describe('block guard against padding and decoded markup', () => {
+  it.each([
+    `${' '.repeat(400)}javascript:alert(1)`,
+    `j${'\t'.repeat(400)}avascript:alert(1)`,
+  ])('drops a script address padded past any window: %#', (value) => {
+    const { guard } = load();
+
+    expect(guard.clean({ url: value, clickUrl: value })).toEqual({ url: '', clickUrl: '' });
+  });
+
+  it.each([
+    '&lt;img src<i></i>=x onerror<i></i>=window.PWNED=1&gt;',
+    '&lt;img src=x onerror&#61;window.PWNED=1&gt;',
+  ])('defangs entities that could become a tag again: %#', (value) => {
+    const { guard } = load();
+
+    const cleaned = guard.clean({ content: value, title: value });
+
+    expect(cleaned.content).not.toContain('&lt;img');
+    expect(cleaned.title).not.toContain('&lt;img');
+    expect(guard.clean({ ...cleaned })).toEqual(cleaned);
   });
 });

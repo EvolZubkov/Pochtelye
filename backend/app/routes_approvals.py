@@ -68,6 +68,9 @@ class Notes(CamelModel):
 class Decision(CamelModel):
     status: ApprovalStatus
     comment: str = Field(default="", max_length=MAX_TEXT)
+    #: updatedAt шаблона, который согласующий смотрел: если его успели изменить, решение
+    #: к новой версии не относится.
+    expected_updated_at: str | None = Field(default=None, max_length=40)
 
     @model_validator(mode="after")
     def _check(self) -> "Decision":
@@ -121,9 +124,7 @@ def _approvers(
 ) -> list[User]:
     """Редакторы той же аудитории, что и у просящего (после группы и умолчания)."""
     return [
-        other
-        for other in _all_users(repository)
-        if is_eligible(other, user, repository, settings)
+        other for other in _all_users(repository) if is_eligible(other, user, repository, settings)
     ]
 
 
@@ -132,7 +133,7 @@ def _template_to_approve(repository: Repository, user: User, body: ApprovalCreat
     source = body.template
     own = repository.get_template(body.template_id) if body.template_id else None
     if own is not None and own.owner_sub == user.sub and own.scope == TemplateScope.PERSONAL:
-        changes = {"name": source.name, "blocks": list(source.blocks)}
+        changes = {"name": source.name, "blocks": list(source.blocks), "updated_by": user.sub}
         if source.preview:
             changes["preview"] = source.preview
         updated = repository.update_template(own.id, changes)
@@ -157,9 +158,7 @@ def _participant(repository: Repository, user: User, approval_id: str) -> Approv
     return approval
 
 
-def _assigned(
-    repository: Repository, settings: Settings, user: User, approval_id: str
-) -> Approval:
+def _assigned(repository: Repository, settings: Settings, user: User, approval_id: str) -> Approval:
     """Запрос, по которому user всё ещё вправе принимать решения."""
     approval = repository.get_approval(approval_id)
     if approval is None or approval.approver_id != user.id:
@@ -269,6 +268,12 @@ def decide(
     comment = body.comment.strip()
     if body.status != ApprovalStatus.APPROVED and not (comment or approval.notes):
         raise AppError("comment_required", "Напишите, что поправить", 422)
+    if body.expected_updated_at is not None:
+        template = repository.get_template(approval.template_id)
+        if template is not None and template.updated_at.isoformat() != body.expected_updated_at:
+            raise AppError(
+                "template_changed", "Шаблон изменили после просмотра: откройте заново", 409
+            )
     decided = repository.decide_approval(approval_id, body.status, comment, datetime.now(UTC))
     if decided is None:
         raise _already_decided()

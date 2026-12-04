@@ -16,6 +16,8 @@ export interface AdminUser {
   createdAt: string;
   lastSeenAt: string | null;
   inviteExpiresAt: string | null;
+  /** Почтовый логин закреплён за человеком после первого успешного входа в почту. */
+  mailLoginBound: boolean;
 }
 
 export interface UserWithInvite {
@@ -44,6 +46,10 @@ export const updateUser = (id: string, input: Partial<UserInput>): Promise<Admin
 
 export const deleteUser = (id: string): Promise<{ id: string }> =>
   apiSend('DELETE', `/api/admin/users/${id}`);
+
+/** Снять закреплённый почтовый логин: следующий успешный вход закрепит новый. */
+export const resetMailLogin = (id: string): Promise<AdminUser> =>
+  apiSend<AdminUser>('POST', `/api/admin/users/${id}/reset-mail-login`);
 
 export const reissueInvite = (id: string): Promise<UserWithInvite> =>
   apiSend<UserWithInvite>('POST', `/api/admin/users/${id}/invite`);

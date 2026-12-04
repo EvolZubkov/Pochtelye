@@ -7,7 +7,7 @@ from app.repository.files.store import decode_time, encode_time
 from app.repository.models import new_id, utcnow
 from app.repository.sql_users import normalize_email
 
-_USER_EDITABLE = ("email", "display_name", "role", "audience_id", "group_id")
+_USER_EDITABLE = ("email", "display_name", "role", "audience_id", "group_id", "mail_login")
 _NO_INVITE = {"invite_hash": None, "invite_expires_at": None}
 
 
@@ -23,6 +23,7 @@ def to_user(record: dict) -> User:
         created_at=decode_time(record["created_at"]),
         last_seen_at=decode_time(record["last_seen_at"]),
         invite_expires_at=decode_time(record["invite_expires_at"]),
+        mail_login=record.get("mail_login"),
     )
 
 

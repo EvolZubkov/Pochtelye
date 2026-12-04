@@ -358,7 +358,7 @@ const TextSanitizer = (() => {
     // -------------------------------------------------------
     // Очистка HTML из contenteditable / буфера обмена
     // -------------------------------------------------------
-    function _cleanHTML(dirtyHTML) {
+    function _cleanTree(dirtyHTML) {
         if (!dirtyHTML) return '';
 
         const doc = _parser.parseFromString(dirtyHTML, 'text/html');
@@ -382,7 +382,13 @@ const TextSanitizer = (() => {
             if (clean) result.appendChild(clean);
         }
 
-        let cleaned = _normalizeParagraphs(result.innerHTML);
+        return result.innerHTML;
+    }
+
+    /** Очистка с нормализацией абзацев: для разметки, пришедшей из contenteditable и буфера. */
+    function _cleanHTML(dirtyHTML) {
+        if (!dirtyHTML) return '';
+        let cleaned = _normalizeParagraphs(_cleanTree(dirtyHTML));
         // Убеждаемся что между <p> нет слипания
         cleaned = cleaned.replace(/<\/p><p>/gi, '</p><p>');
         return cleaned;
@@ -637,7 +643,9 @@ const TextSanitizer = (() => {
     function sanitize(input, isPlainText = false) {
         if (!input) return '';
         if (isPlainText) {
-            return _plainTextToHTML(input);
+            // Текст из поля ввода может содержать «<img onerror=…>» (в том числе раскрытое из
+            // сущностей toPlainText): результат всегда проходит через белый список тегов.
+            return _cleanTree(_plainTextToHTML(input));
         } else {
             return _cleanHTML(input);
         }
@@ -677,6 +685,10 @@ const TextSanitizer = (() => {
         // Auto-link bare email addresses not already inside an <a> tag
         _EMAIL_STR_RE.lastIndex = 0;
         html = html.replace(_EMAIL_STR_RE, '$1<a href="mailto:$2">$2</a>');
+
+        // В шаблонах бывает что угодно, а адрес из markdown может нести кавычки: дальше идёт
+        // только то, что разрешено белым списком.
+        html = _cleanTree(html);
 
         // Добавляем margin параграфам (кроме последнего). <p data-bullet="X">
         // — пункт списка: hanging-indent (padding-left + отрицательный
@@ -806,10 +818,11 @@ const TextSanitizer = (() => {
             .replace(/<[^>]+>/g, '')
             // Убираем HTML entities
             .replace(/&nbsp;/g, ' ')
-            .replace(/&amp;/g, '&')
             .replace(/&lt;/g, '<')
             .replace(/&gt;/g, '>')
             .replace(/&quot;/g, '"')
+            // Последним: иначе «&amp;lt;» превратилось бы в «<».
+            .replace(/&amp;/g, '&')
             // Нормализуем пробелы
             .replace(/\n{3,}/g, '\n\n')
             .trim();
@@ -829,6 +842,32 @@ const TextSanitizer = (() => {
      * @param {*} value - Value to escape; null/undefined become empty string.
      * @returns {string} HTML-safe string.
      */
+    /**
+     * Адрес для href: только http(s), mailto, tel, якорь или относительный. Всё остальное
+     * (javascript:, data:, схема, спрятанная в сущностях, пробелах или управляющих знаках)
+     * даёт '#'. Результат готов для подстановки в атрибут.
+     * @param {*} value
+     * @returns {string}
+     */
+    function safeUrl(value) {
+        if (value == null) return '#';
+        // Браузер раскроет сущности в атрибуте раньше, чем прочитает адрес: проверяем то же.
+        let address;
+        try {
+            const box = document.createElement('textarea');
+            box.innerHTML = String(value);
+            address = box.value.trim();
+        } catch (_) {
+            return '#'; // разобрать не вышло — адрес не доверяем
+        }
+        if (!address) return '#';
+        const bare = address.replace(/[\u0000-\u0020\u007f-\u009f\u200b-\u200f\u2028-\u202f\ufeff]/g, '');
+        const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(bare);
+        if (scheme && !/^(https?|mailto|tel)$/i.test(scheme[1])) return '#';
+        if (!scheme && /^[^/?#]*:/.test(bare)) return '#';
+        return escapeHTML(address);
+    }
+
     function escapeHTML(value) {
         if (value == null) return '';
         return String(value)
@@ -855,7 +894,8 @@ const TextSanitizer = (() => {
     }
 
     return {
-        sanitize, render, toPlainText, applyTypography: _applyTypography, escapeHTML,
+        sanitize, render, toPlainText, applyTypography: _applyTypography, escapeHTML, safeUrl,
+        cleanTree: _cleanTree,
         stripListMarkerLine, LIST_BULLET_MAP, LIST_NUMBER_STYLES, formatListNumber: _formatListNumber,
     };
 

@@ -1,6 +1,7 @@
 import re
 from typing import Annotated
 
+import structlog
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field, field_validator
 
@@ -15,6 +16,7 @@ from app.errors import AppError
 from app.repository import (
     NewTemplate,
     Repository,
+    StaleVersionError,
     Template,
     TemplateScope,
     TemplateSummary,
@@ -22,6 +24,7 @@ from app.repository import (
 )
 
 router = APIRouter(prefix="/api/templates")
+log = structlog.get_logger()
 
 MAX_BLOCKS = 1000
 PREVIEW_PATTERN = re.compile(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$")
@@ -46,6 +49,8 @@ class TemplateSummaryDto(CamelModel):
     preview: str | None
     audience_ids: list[str]
     owner_sub: str
+    #: Кто последним сохранил шаблон (sub): авторство правок.
+    updated_by: str | None = None
     created_at: str
     updated_at: str
 
@@ -92,6 +97,7 @@ def _summary_dto(t: TemplateSummary) -> dict:
         preview=t.preview,
         audience_ids=list(t.audience_ids),
         owner_sub=t.owner_sub,
+        updated_by=t.updated_by,
         created_at=t.created_at.isoformat(),
         updated_at=t.updated_at.isoformat(),
     ).model_dump(by_alias=True, mode="json")
@@ -184,7 +190,12 @@ def create_template(
             audience_ids=audience_ids,
         )
     )
+    log.info("template_saved", template_id=created.id, sub=user.sub, action="create")
     return ok(_full_dto(created))
+
+
+def _template_changed() -> AppError:
+    return AppError("template_changed", "Шаблон уже изменили: откройте его заново", 409)
 
 
 @router.patch("/{template_id}", response_model=Envelope)
@@ -202,8 +213,11 @@ def update_template(
     permissions.require(allowed or approving)
     changes = body.model_dump(exclude_unset=True)
     expected = changes.pop("expected_updated_at", None)
+    if expected is None and changes.get("blocks") is not None:
+        # Без версии сохранение затёрло бы чужую правку или то, что согласующий уже просмотрел.
+        raise AppError("version_required", "Откройте шаблон заново и сохраните ещё раз", 422)
     if expected is not None and expected != existing.updated_at.isoformat():
-        raise AppError("template_changed", "Шаблон уже изменили: откройте его заново", 409)
+        raise _template_changed()
     if not user.role.is_manager:
         # Привязку меняет только администратор: редактор, правящий шаблон своей аудитории,
         # иначе отобрал бы его у остальных.
@@ -219,9 +233,24 @@ def update_template(
         )
     else:
         changes.pop("audience_ids")
-    updated = repository.update_template(template_id, changes)
+    changes["updated_by"] = user.sub
+    try:
+        updated = repository.update_template(
+            template_id,
+            changes,
+            expected_updated_at=existing.updated_at if expected is not None else None,
+        )
+    except StaleVersionError:
+        raise _template_changed() from None
     if updated is None:
         raise permissions.not_found()
+    log.info(
+        "template_saved",
+        template_id=template_id,
+        sub=user.sub,
+        action="approver_edit" if approving else "update",
+        fields=sorted(k for k in changes if k != "updated_by"),
+    )
     return ok(_full_dto(updated))
 
 
@@ -237,4 +266,5 @@ def delete_template(
     permissions.require(permissions.can_modify_template(user, existing, access.audience_id))
     if not repository.delete_template(template_id):
         raise permissions.not_found()
+    log.info("template_saved", template_id=template_id, sub=user.sub, action="delete")
     return ok({"id": template_id})

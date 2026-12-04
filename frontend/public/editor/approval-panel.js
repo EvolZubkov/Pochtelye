@@ -154,7 +154,11 @@ const ApprovalPanel = (() => {
         }
         guarded(async () => {
             await saveLetter();
-            await request('POST', `${base()}/decide`, { status, comment });
+            await request('POST', `${base()}/decide`, {
+                status,
+                comment,
+                expectedUpdatedAt: state.version,
+            });
             state.onDone();
         });
     }

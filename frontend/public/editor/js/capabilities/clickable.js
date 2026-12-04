@@ -59,7 +59,7 @@ CapabilityRegistry.register({
 
     wrapPreview(html, s) {
         if (!s || s.clickEnabled === false || !s.clickUrl) return html;
-        return `<a href="${s.clickUrl}" target="_blank" style="display:block;text-decoration:none;color:inherit;">${html}</a>`;
+        return `<a href="${TextSanitizer.safeUrl(s.clickUrl)}" target="_blank" style="display:block;text-decoration:none;color:inherit;">${html}</a>`;
     },
 
     wrapEmail(html, s) {
@@ -67,7 +67,7 @@ CapabilityRegistry.register({
         return `
         <tr>
           <td style="padding:0;">
-            <a href="${s.clickUrl}" target="_blank" style="display:block;text-decoration:none;color:inherit;">
+            <a href="${TextSanitizer.safeUrl(s.clickUrl)}" target="_blank" style="display:block;text-decoration:none;color:inherit;">
               <table width="100%" cellpadding="0" cellspacing="0" role="presentation">
                 ${html}
               </table>
